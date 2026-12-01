@@ -23,6 +23,8 @@ src/**/*.png
 *.zip
 *.html
 *.json
+!configs/examples/*.json
+!paper/plos_revision/reduction_provenance/**/*.json
 *.sif
 
 # Editors

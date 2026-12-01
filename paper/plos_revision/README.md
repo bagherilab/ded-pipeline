@@ -9,17 +9,15 @@ Fig 2, Fig 3, S5 Fig, and S7 Fig live in `scripts/` and
 ## Layout expected by the scripts
 
 The scripts were written for a workspace in which the manuscript directory and
-this repository sit side by side. Recreate it as follows:
+this repository sit side by side. Section 4 of the repository README builds that
+workspace from the Zenodo archive (download, unpacking, and the extra inputs below)
+and lists the commands verified to reproduce the archived results.
 
-```bash
-mkdir ded_workspace && cd ded_workspace
-git clone https://github.com/bagherilab/inverse-design inverse_design
-cp -r inverse_design/paper/plos_revision manuscript
-# Extract the Zenodo bundle's analysis_outputs/ and source data into manuscript/
-tar -xzf inverse_design_paper_v1.2.tar.gz
-cp -r inverse_design_paper_v1.2/analysis_outputs manuscript/
-cd manuscript
-```
+`reduction_provenance/` holds the pairwise-regression reduction files
+(`lr_predictions_r*_p*.json`) that `regenerate_simplification_matched.py` (Fig 4,
+S10 Fig) and `regenerate_pm50_s2_s9.py` (S9 Fig) read from each reduced run folder.
+They are not in the Zenodo archive; the README copies them into
+`analysis_outputs/pm50_reduced_campaign/ARCADE_OUTPUT/`.
 
 Scripts resolve `manuscript/` as their repository root and `../inverse_design`
 as the pipeline source. Two environment variables override the original host
@@ -72,4 +70,4 @@ cluster. Account names and paths in them are site-specific examples.
 ## Data
 
 Particle sets, summary metrics, target metrics, and per-figure source data are
-archived on Zenodo (DOI to be added on release).
+archived on Zenodo, version v1.2: <https://doi.org/10.5281/zenodo.23031991>.

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="760" viewBox="0 0 780 760">
+  <!-- Source of ded_data_flow.png:  rsvg-convert -z 2 ded_data_flow.svg -o ded_data_flow.png -->
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+    <style>
+      text { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; fill: #222; }
+      .h { font-size: 15px; font-weight: bold; }
+      .b { font-size: 13px; font-weight: bold; }
+      .s { font-size: 11.5px; fill: #555; }
+      .f { font-family: Menlo, Consolas, "DejaVu Sans Mono", monospace; font-size: 11.5px; fill: #1f4e8c; }
+      .box { fill: #fff; stroke: #4a5568; stroke-width: 1.2; }
+      .ln { stroke: #333; stroke-width: 1.5; fill: none; marker-end: url(#a); }
+    </style>
+  </defs>
+  <rect width="780" height="760" fill="#fff"/>
+
+  <!-- Your computer -->
+  <rect x="20" y="20" width="740" height="156" rx="10" fill="#eef2f7" stroke="#8a99ad"/>
+  <text x="36" y="44" class="h">Your computer</text>
+  <rect x="40" y="58" width="250" height="104" rx="6" class="box"/>
+  <text x="54" y="80" class="b">Inputs</text>
+  <text x="54" y="102" class="f">template.xml</text>
+  <text x="54" y="120" class="f">arcade-logging-necrotic.jar</text>
+  <text x="54" y="138" class="f">custom_metrics.py</text><text x="186" y="138" class="s">(optional)</text>
+  <rect x="330" y="80" width="110" height="60" rx="6" class="box"/>
+  <text x="385" y="107" class="b" text-anchor="middle">GUI</text>
+  <text x="385" y="124" class="s" text-anchor="middle">Export</text>
+  <rect x="480" y="58" width="260" height="104" rx="6" class="box"/>
+  <text x="494" y="80" class="b">Run directory</text>
+  <text x="494" y="102" class="f">run_spec.json</text><text x="614" y="102" class="f">run.sh</text>
+  <text x="494" y="120" class="f">template.xml</text><text x="614" y="120" class="f">env.sh</text>
+  <text x="494" y="138" class="f">arcade-*.jar</text><text x="614" y="138" class="f">slurm_run.sh</text>
+  <text x="614" y="156" class="f">slurm_array.sh</text>
+  <line x1="290" y1="110" x2="328" y2="110" class="ln"/>
+  <line x1="440" y1="110" x2="478" y2="110" class="ln"/>
+
+  <!-- copy to cluster -->
+  <line x1="610" y1="162" x2="610" y2="238" class="ln"/>
+  <text x="600" y="203" class="s" text-anchor="end">copy the run directory to the cluster</text>
+  <text x="620" y="203" class="f">rsync / scp</text>
+
+  <!-- Cluster loop -->
+  <rect x="20" y="240" width="740" height="346" rx="10" fill="#eef7f1" stroke="#7fa88c"/>
+  <text x="36" y="264" class="h">Cluster: run.sh, one pass per generation g = 0 … G−1</text>
+
+  <rect x="60" y="290" width="250" height="95" rx="6" class="box"/>
+  <text x="74" y="314" class="b">1 · Sample parameters</text>
+  <text x="74" y="336" class="s">g = 0: uniform priors in run_spec.json</text>
+  <text x="74" y="353" class="s">g ≥ 1: resample by the weights</text>
+  <text x="74" y="370" class="s">of generation g−1</text>
+
+  <rect x="470" y="290" width="250" height="95" rx="6" class="box"/>
+  <text x="484" y="314" class="b">2 · Write ARCADE inputs</text>
+  <text x="484" y="336" class="s">one XML per particle i = 1 … N,</text>
+  <text x="484" y="353" class="s">filled into template.xml</text>
+
+  <rect x="470" y="455" width="250" height="95" rx="6" class="box"/>
+  <text x="484" y="479" class="b">3 · Run ARCADE</text>
+  <text x="484" y="501" class="s">every particle × every seed</text>
+  <text x="484" y="518" class="s">(slurm_run.sh, or slurm_array.sh)</text>
+
+  <rect x="60" y="455" width="250" height="95" rx="6" class="box"/>
+  <text x="74" y="479" class="b">4 · Metrics + RF weights</text>
+  <text x="74" y="501" class="s">metrics per particle (median and SD</text>
+  <text x="74" y="518" class="s">across seeds), weighted by their</text>
+  <text x="74" y="535" class="s">random-forest fit to the targets</text>
+
+  <line x1="310" y1="337" x2="468" y2="337" class="ln"/>
+  <text x="390" y="329" class="f" text-anchor="middle">parameter_log.csv</text>
+  <line x1="595" y1="385" x2="595" y2="453" class="ln"/>
+  <text x="605" y="424" class="f">input_i.xml</text>
+  <line x1="470" y1="502" x2="312" y2="502" class="ln"/>
+  <text x="390" y="494" class="f" text-anchor="middle">*.CELLS.json</text>
+  <text x="390" y="520" class="f" text-anchor="middle">*.LOCATIONS.json</text>
+  <line x1="185" y1="455" x2="185" y2="387" class="ln"/>
+  <text x="175" y="410" class="f" text-anchor="end">all_param_df.csv</text>
+  <text x="175" y="426" class="f" text-anchor="end">weights.csv</text>
+  <text x="175" y="442" class="s" text-anchor="end">→ generation g+1</text>
+
+  <text x="200" y="574" class="s">inputs in <tspan class="f">arcade_inputs/iter_g/</tspan>, outputs in <tspan class="f">arcade_outputs/iter_g/</tspan> (every generation kept)</text>
+
+  <!-- Result -->
+  <line x1="185" y1="550" x2="185" y2="638" class="ln"/>
+  <text x="195" y="612" class="s">when generation G−1 is done</text>
+  <rect x="60" y="640" width="300" height="96" rx="6" fill="#fff7e6" stroke="#c9a227" stroke-width="1.2"/>
+  <text x="74" y="664" class="b">Result</text>
+  <text x="74" y="686" class="f">arcade_outputs/final_particles.csv</text>
+  <text x="74" y="704" class="f">arcade_outputs/final_summary.png</text>
+  <text x="74" y="724" class="s">last generation's particles + weights</text>
+  <line x1="360" y1="688" x2="468" y2="688" class="ln"/>
+  <text x="414" y="680" class="s" text-anchor="middle">copy back</text>
+  <rect x="470" y="640" width="250" height="96" rx="6" fill="#eef2f7" stroke="#8a99ad"/>
+  <text x="484" y="664" class="b">Your computer</text>
+  <text x="484" y="686" class="f">rsync / scp</text>
+  <text x="484" y="704" class="s">the two final files, or all of</text>
+  <text x="484" y="721" class="f">arcade_outputs/</text>
+</svg>
