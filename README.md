@@ -20,8 +20,8 @@ Approximate Bayesian Computation (ABC) for agent-based models. Estimates ABM par
 
 ## 0. What this project does
 
-- **Inverse parameter estimation** for stochastic ABMs via rejection ABC and ABC-SMC with random forests (RF / DRF).
-- **Forward models supported**: ARCADE (Java JAR cell agent simulator), SIR (Python ABM), BDM (birth-migration-death demo), Lotka-Volterra (benchmark).
+- **Inverse parameter estimation** for stochastic ABMs via ABC-SMC with random forests (RF / DRF).
+- **Forward models supported**: ARCADE (Java JAR cell agent simulator), SIR (Python ABM), Lotka-Volterra (benchmark).
 - **Workflow**: prior → simulate → metric distance → posterior → analysis (MI, Sobol, redundancy) → publication figures.
 - **Outputs**: posterior parameter distributions, sensitivity / mutual-information rankings, simplified models, paper figures.
 
@@ -127,54 +127,18 @@ poetry run python -m inverse_design.models.sir.sir
 
 ### 2.2 ABC-SMC-RF inference on SIR
 
-Hydra-driven. Configs live at `src/inverse_design/conf/`. Override any field on the CLI with `key=value`.
-
-**Tunable hyperparameters** (override via Hydra `key=value`):
-
-| Arg | Type | Default | Meaning |
-|---|---|---|---|
-| `abc.sobol_power` | int | 9 | `2^p` Sobol samples per iteration |
-| `abc.epsilon` | float | 0.033 | Acceptance distance threshold |
-| `abc.n_iterations` | int | 5–10 | SMC iterations |
-| `abc.n_trees` | int | 50–500 | Trees per RF |
-| `abc.min_samples_leaf` | int | 5 | Min leaf size |
-| `abc.subsample_ratio` | float | 0.5 | Bootstrap subsample fraction |
-| `abc.rf_type` | str | `DRF` | `RF` (regressor) or `DRF` (distributional) |
-| `abc.criterion` | str | `CART` | RF split criterion |
-| `abc.random_state` | int | 42 | Seed |
-| `abc.parameter_ranges.<P>.{min,max}` | float | per-config | Override prior for parameter `P` |
-| `abc.targets.<i>.{metric,value,weight}` | mixed | per-config | Override target metric `i` |
-
-**Example — default run:**
+Recovers the four SIR parameters (`PI`, `PR`, `IIF`, `ISF`) from synthetic data generated at
+known true values. No CLI args: the settings sit in the `__main__` block of
+`src/inverse_design/rf/abc_smc_rf_sir.py` (true parameters, lattice size, `n_particles = 512`,
+`n_iterations = 10`, `rf_type="DRF"`, `n_trees=50`, `n_processes=8`); edit them there.
 
 ```bash
-poetry run python -m inverse_design.examples.example_with_model model=sir
+poetry run python -m inverse_design.rf.abc_smc_rf_sir
 ```
-Expected output:
-- `$RESULTS/SIR/iter_*/all_param_df.csv` — accepted samples per SMC iteration.
-- `$RESULTS/SIR/final_metrics.csv`, `final_parameters.csv`.
-- stdout: per-iteration acceptance rate, distance threshold ε.
-
-**Example — tighter tolerance + more trees:**
-
-```bash
-poetry run python -m inverse_design.examples.example_with_model \
-    model=sir \
-    abc.epsilon=0.01 \
-    abc.n_trees=500 \
-    abc.sobol_power=10
-```
-Expected output: same artifacts as above; finer posterior, ~5–10× longer runtime, narrower KDE in downstream figures.
-
-**Example — override target infection peak:**
-
-```bash
-poetry run python -m inverse_design.examples.example_with_model \
-    model=sir \
-    abc.targets.0.value=0.4 \
-    abc.targets.0.weight=2.0
-```
-Expected output: posterior shifts to parameter regimes producing 40% peak infection; weighted distance prioritizes that target.
+Expected output (under `SIR_OUTPUT/n3_t365_l30/` in the current directory):
+- `true_params.csv`, `target_values.csv`, `history.csv` — the synthetic observed data.
+- `n512/iter_*/params.csv`, `n512/iter_*/statistics.csv` — particles and summary statistics per SMC iteration.
+- stdout: per-iteration progress, posterior mean/std per parameter next to the true value, best particle.
 
 ---
 
@@ -833,7 +797,6 @@ Chiu, P.-H., Evarts, J.I., Cain, J.Y., Bagheri, N. *A discovery of emergent driv
 
 Companion repos:
 - ARCADE: <https://github.com/bagherilab/ARCADE>
-- BDM demo: <https://github.com/pohaoc2/birth-migration-death>
 
 Method references:
 

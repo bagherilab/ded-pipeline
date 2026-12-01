@@ -29,10 +29,6 @@ def test_import_io_arcade_layout():
     assert isinstance(ArcadeRunLayout.from_root(".").run_root, Path)
 
 
-def test_import_abc_precomputed():
-    from inverse_design.abc.abc_precomputed import ABCPrecomputed  # noqa: F401
-
-
 def test_import_arcade_rf():
     from inverse_design.rf.abc_smc_rf_arcade import ABCSMCRF  # noqa: F401
 
