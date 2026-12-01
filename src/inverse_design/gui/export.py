@@ -375,7 +375,7 @@ def _readme(spec: RunSpec, run_dir: Path) -> str:
         "metrics, weights the particles with a random forest and perturbs them into the\n"
         "next generation. Re-running it skips finished simulations and generations.\n"
         "The command needs Python with inverse_design installed and Java 17+ for ARCADE.\n\n"
-        "Run on a Slurm cluster (README section 3.0 of the repository has every command)\n"
+        "Run on a Slurm cluster (docs/cluster.md in the repository has every command)\n"
         "  1. Copy this folder:  rsync -av <this folder>/ <user>@<cluster>:<path>/<run name>/\n"
         "                        (<path> must exist on the cluster: mkdir -p <path>)\n"
         f"  2. On the cluster:    cd <path>/<run name> && source {ENV_FILENAME} && "
