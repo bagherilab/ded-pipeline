@@ -17,7 +17,7 @@ Your computer                              Cluster (your own account)
                                               inputs -> ARCADE -> metrics
                                               -> RF weights -> next inputs -> ...
         +<-------------------------------- 4. two result files when done
-5. you copy back final_particles.csv and final_summary.png
+5. you copy back final_particles.csv, final_candidates.csv and final_summary.png
 ```
 
 What the GUI and the scripts do and do not do:
@@ -175,7 +175,7 @@ warning (node failure, `kill -9`) cannot update it and keeps saying `running`;
 | State | What you see |
 |---|---|
 | Running | `squeue -u $USER` lists the job; mode A's log grows: `tail -f slurm_logs/ded_run_<jobid>.out` |
-| Finished | `run_status.txt` says `finished`; `arcade_outputs/final_particles.csv` and `final_summary.png` exist (they are written last); mode A's log ends with the summary table (ESS, each metric's target, median and weighted median) |
+| Finished | `run_status.txt` says `finished`; `arcade_outputs/final_particles.csv`, `final_candidates.csv` and `final_summary.png` exist (they are written last); mode A's log ends with the summary table (ESS, each metric's target, median and weighted median) and candidate 1's metrics |
 | Failed | `run_status.txt` says `failed: <reason>`; `sacct -j <jobid>` shows `FAILED`; the log ends with `error: ...` (an error in `env.sh` stops the job before `run.sh` starts, so only the log shows it). `java not found` or `inverse_design not importable` means `env.sh` needs fixing |
 | Some simulations failed | not an error: the log warns `Simulation input_<i> did not finish` and those particles count as invalid; the run stops only when none of a generation's simulations is valid, pointing to `arcade_outputs/simulation_run.log` |
 | Mode B, one task | `slurm_logs/ded_arcade_<jobid>_<task>.out` ends with `iter_<g>/input_<i>: done` (or `skipped` when it had already finished) |
@@ -188,6 +188,22 @@ to `slurm_run.sh` (for an array, one e-mail arrives when the whole array ends).
 
 - `arcade_outputs/final_particles.csv`: the final generation, one row per
   particle with its parameter values, random-forest weight and target metrics.
+- `arcade_outputs/final_candidates.csv`: the parameter sets to use. The last
+  generation usually holds several separate regions of parameter space that all
+  fit the targets (equifinality), so a single weighted mean or median can fall
+  between them and fit none. As in the paper (Methods, Stage 3), `run.sh`
+  standardizes the particles, projects them onto their first two principal
+  components and locates the particle-density maxima with a Gaussian KDE (Scott
+  covariance factor, 100 × 100 grid, 5 × 5 maximum filter, 5% relative-density
+  threshold). Each row is the particle closest to one maximum, with its
+  parameters, weight and metrics; `n_particles` counts the particles nearest to
+  that maximum and `relative_density` compares its density with the highest.
+  Candidate 1, at the highest density, is the default choice; the other rows are
+  alternative parameter sets that fit about as well. (The paper re-simulated the
+  parameter values at each maximum; the file reports real particles, whose metrics
+  were already simulated.) With fewer than two perturbed parameters or too few
+  particles for a 2D KDE, the file holds the highest-weight particle instead
+  (`method` = `highest weight`).
 - `arcade_outputs/final_summary.png`: weighted histograms of every perturbed
   parameter (over its prior range, template value marked) and of every target
   metric (target marked).
