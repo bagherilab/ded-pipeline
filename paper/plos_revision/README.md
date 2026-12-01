@@ -9,14 +9,14 @@ Fig 2, Fig 3, S5 Fig, and S7 Fig live in `scripts/` and
 ## Layout expected by the scripts
 
 The scripts were written for a workspace in which the manuscript directory and
-this repository sit side by side. Section 4 of the repository README builds that
+this repository sit side by side. The repository's `docs/reproduce_paper.md` builds that
 workspace from the Zenodo archive (download, unpacking, and the extra inputs below)
 and lists the commands verified to reproduce the archived results.
 
 `reduction_provenance/` holds the pairwise-regression reduction files
 (`lr_predictions_r*_p*.json`) that `regenerate_simplification_matched.py` (Fig 4,
 S10 Fig) and `regenerate_pm50_s2_s9.py` (S9 Fig) read from each reduced run folder.
-They are not in the Zenodo archive; the README copies them into
+They are not in the Zenodo archive; that guide copies them into
 `analysis_outputs/pm50_reduced_campaign/ARCADE_OUTPUT/`.
 
 Scripts resolve `manuscript/` as their repository root and `../inverse_design`

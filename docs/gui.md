@@ -1,0 +1,117 @@
+# GUI: set up an ARCADE calibration
+
+[Back to the README](../README.md)
+
+A desktop GUI sets up a DED calibration from your own ARCADE XML template without
+editing JSON or Python. The work has two stages:
+
+| Stage | Tool | What it does | What you get |
+|---|---|---|---|
+| 1. Set up | GUI (`python -m inverse_design.gui`) | collects the ARCADE template, perturbed parameters, target metrics and DED hyperparameters | a run directory: `run_spec.json`, `template.xml`, the ARCADE JAR, `custom_metrics.py`, `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt` |
+| 2. Run | `run.sh` (the DED driver) | every generation: write ARCADE inputs → run ARCADE → compute metrics → random-forest weights → perturb into the next generation; resumes after an interruption | `arcade_outputs/final_particles.csv` and `arcade_outputs/final_summary.png` |
+
+The GUI does not run ARCADE itself: a calibration is thousands of simulations
+(particles × generations × seeds), so stage 2 runs on a cluster; a personal
+computer is too slow for a real calibration.
+
+## Data flow
+
+Paths below are relative to the exported run directory; `g` is the generation
+(0 … G−1) and `i` the particle (1 … N).
+
+![Data flow of a GUI run: set up on your computer, run.sh loops over generations on the cluster, results are copied back](img/ded_data_flow.png)
+
+<sub>Source: `docs/img/ded_data_flow.svg`; re-render with `rsvg-convert -z 2 docs/img/ded_data_flow.svg -o docs/img/ded_data_flow.png`.</sub>
+
+| Step | Reads | Writes |
+|---|---|---|
+| GUI export | your template, the JAR, `custom_metrics.py`, the Slurm fields | `run_spec.json`, `template.xml`, a copy of the JAR, `custom_metrics.py`, `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt`, `slurm_logs/` |
+| Start of `run.sh` | `run_spec.json` | `arcade_outputs/run_spec_used.json`, `targets.json`, `param_columns.json`, `run_status.txt` (updated at every step until the run ends) |
+| Sample generation `g` | `run_spec.json` (ranges); for `g ≥ 1` also the parameters and weights of generation `g−1` | `arcade_inputs/iter_g/parameter_log.csv`, `lineage.csv` (`g ≥ 1`) |
+| Write inputs | `template.xml`, `parameter_log.csv` | `arcade_inputs/iter_g/inputs/input_i.xml` |
+| Run ARCADE | `input_i.xml`, the JAR | `arcade_outputs/iter_g/inputs/input_i/` (CELLS and LOCATIONS snapshots per seed and time point); log in `arcade_outputs/simulation_run.log` |
+| Metrics | the ARCADE outputs, `custom_metrics.py` | `arcade_outputs/iter_g/all_param_df.csv`, `final_metrics.csv` |
+| Weights | `all_param_df.csv`, `final_metrics.csv`, `targets.json` | `arcade_outputs/iter_g/weights.csv`, `ess.json` |
+| After the last generation | the last generation's tables and weights | `arcade_outputs/final_particles.csv`, `final_summary.png` |
+
+Every step first checks whether its output already exists, so re-running `run.sh`
+after an interruption resumes where it stopped. With the Slurm array option,
+`run.sh --prepare-only` does the steps before *Run ARCADE* and stops; the array
+runs ARCADE, writing to the same `arcade_outputs/iter_g/inputs/input_i/` folders;
+the next `--prepare-only` picks up from *Metrics*. Results stay on the cluster
+until you copy `arcade_outputs/` (or only the two final files) back.
+
+```bash
+poetry install                             # includes PySide6 (Python < 3.15)
+poetry run python -m inverse_design.gui
+# or start with a template loaded, e.g. the one used in the paper:
+poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_combined_v3.xml
+```
+
+## Screen 1 — ARCADE template & parameters
+
+![Screen 1: ARCADE template and parameters](img/gui_screen1.png)
+
+Pick your XML template and the ARCADE JAR. The GUI lists every numeric parameter
+in the template (plain numbers and the MU/SIGMA or MIN/MAX fields of
+`NORMAL(...)`/`UNIFORM(...)`). Tick the ones to perturb and edit their uniform
+prior range (default 0.5x-1.5x of the template value); unticked parameters keep
+the template value. The *ARCADE simulation settings* (seeds per particle,
+duration, snapshot interval, radius, margin) are prefilled from `<series>` and
+apply to every simulation: one particle is one parameter set, simulated once per
+seed. Every particle stays inside the ranges, and perturbed `UNIFORM` fields
+always keep `MIN <= MAX`. ARCADE rounds an odd radius or margin up by one, so the
+GUI warns about odd values.
+
+## Screen 2 — Target metrics
+
+![Screen 2: target metrics](img/gui_screen2.png)
+
+Tick built-in metrics (doubling time, colony growth, symmetry, ...) and enter one
+target value each, for the median across seeds and/or the SD across seeds
+(`_std`). For your own metrics, click *New from template…*: it writes a
+`custom_metrics.py` with two working examples (`final_diameter_mm`,
+`late_growth_mm_per_day`). The rules for a custom metric:
+
+- every top-level function whose name does not start with `_` and that takes one
+  argument is a metric; its name is the metric name (no clash with a built-in
+  name, no `_std` suffix);
+- the argument is one seed of one particle: `seed.timestamps`,
+  `seed.last_timestamp`, `seed.days()`, `seed.cells(t)` (CELLS.json),
+  `seed.locations(t)` (LOCATIONS.json);
+- it returns one number; the pipeline takes the median and SD across seeds;
+- a seed that raises or returns NaN/inf is skipped; a particle that fails on
+  every seed is dropped.
+
+*Test on sample output…* runs the functions on an existing ARCADE output folder
+before you start a run. The targets in the screenshots are illustrative.
+
+## Screen 3 — DED settings & export
+
+![Screen 3: DED settings and export](img/gui_screen3.png)
+
+These settings control the DED search, not a single simulation: particles per
+generation, number of generations, random-forest settings (`n_trees`,
+`min_samples_leaf`), `random_state`, and `n_cpu` (ARCADE simulations run in
+parallel). Choose a run directory and click *Export run directory*; *Dry run*
+then checks the exported directory (Java, JAR, template, metrics) and shows the
+plan.
+
+*Copy the ARCADE JAR into the run directory* (on by default) puts the JAR next to
+`run_spec.json` and stores a relative `jar_path`, so the folder runs unchanged
+after you copy it to a cluster. The optional *Slurm cluster* fields (account,
+partition, time limits, memory per CPU, environment setup) go into `env.sh`,
+`slurm_run.sh` and `slurm_array.sh`; leave them empty to edit those files on the
+cluster instead.
+
+## Run the exported directory on this computer
+
+For a small test only. Activate the Python environment with this package
+installed (Java 17+ on `PATH`):
+
+```bash
+bash run_dir/run.sh --dry-run        # check the setup and print the plan
+bash run_dir/run.sh                  # run every generation; re-running resumes
+```
+
+To run it on a Slurm cluster, see [cluster.md](cluster.md).

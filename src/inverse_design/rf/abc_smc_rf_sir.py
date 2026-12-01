@@ -560,7 +560,7 @@ if __name__ == "__main__":
     lattice_size = 30
     n_simulations = 3
     max_time = 365
-    base_dir = f"../../../SIR_OUTPUT/n{n_simulations}_t{max_time}_l{lattice_size}"
+    base_dir = f"SIR_OUTPUT/n{n_simulations}_t{max_time}_l{lattice_size}"
     if not os.path.exists(base_dir):
         os.makedirs(base_dir)
     # Save true parameters to csv
