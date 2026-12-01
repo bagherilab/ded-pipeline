@@ -16,8 +16,10 @@ from inverse_design.gui.spec import (
     Hyperparameters,
     MetricSpec,
     ParameterSpec,
+    ClusterSettings,
     RunPaths,
     SimulationSettings,
+    load_spec,
 )
 
 SAMPLE = (
@@ -112,12 +114,107 @@ def test_run_script_and_readme(tmp_path, template_writer):
     export.export_run(_spec(), run_dir, SAMPLE)
     script = run_dir / "run.sh"
     assert os.access(script, os.X_OK)
-    assert "python -m inverse_design.gui.run" in script.read_text()
+    assert "\nexec python -m inverse_design.gui.run " in script.read_text()
     readme = (run_dir / "README.txt").read_text()
     assert export.run_command(run_dir.resolve()) in readme
     assert "random-forest weights" in readme
     assert "not a calibrated posterior" in readme
     assert not (run_dir / CUSTOM_METRICS_FILENAME).exists()
+    assert "slurm_array.sh" in readme and "final_summary.png" in readme
+    assert "--prepare-only" in readme
+
+
+def test_slurm_array_script(tmp_path, template_writer):
+    import subprocess
+
+    run_dir = tmp_path / "run"
+    export.export_run(_spec(), run_dir, SAMPLE)
+    script = run_dir / export.SLURM_ARRAY_FILENAME
+    assert os.access(script, os.X_OK)
+    text = script.read_text()
+    assert "python -m inverse_design.gui.run_one" in text
+    assert '--index "$((SLURM_ARRAY_TASK_ID + OFFSET))"' in text
+    assert "#SBATCH --output=slurm_logs/" in text and (run_dir / "slurm_logs").is_dir()
+    assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
+    # Outside Slurm it refuses to run instead of simulating something arbitrary.
+    res = subprocess.run(["bash", str(script), "0"], capture_output=True, text=True, cwd=run_dir)
+    assert res.returncode != 0 and "sbatch --array" in res.stderr
+
+
+def test_array_ranges_and_command():
+    assert export.array_ranges([1, 2, 3, 7, 9, 10]) == "1-3,7,9-10"
+    assert export.array_ranges([5, 5, 4]) == "4-5"
+    assert export.array_ranges([]) == ""
+    cmds = export.slurm_array_commands(Path("/a b/run"), 2, [1, 2])
+    assert cmds == ['sbatch --array=1-2 --chdir="/a b/run" "/a b/run/slurm_array.sh" 2']
+    assert export.slurm_array_commands(Path("/r"), 0, []) == []
+
+
+def test_array_commands_split_at_max_array_size():
+    head = "sbatch --array={} --chdir=/r /r/slurm_array.sh 3"
+    # Every index below the limit: one line, no offset.
+    assert export.slurm_array_commands(Path("/r"), 3, range(1, 1001), 1001) == [
+        head.format("1-1000")
+    ]
+    # Task ids must stay below MaxArraySize, so 1001-1024 run as ids 0-23 with offset 1001.
+    assert export.slurm_array_commands(Path("/r"), 3, range(1, 1025), 1001) == [
+        head.format("1-1000"),
+        head.format("0-23") + " 1001",
+    ]
+    assert export.slurm_array_commands(Path("/r"), 3, [5, 250, 260], 100) == [
+        head.format("5"),
+        head.format("50,60") + " 200",
+    ]
+
+
+def test_slurm_max_array_size(monkeypatch):
+    import subprocess
+
+    monkeypatch.setattr(export.shutil, "which", lambda name: None)
+    assert export.slurm_max_array_size() is None
+
+    config = "MailProg = /bin/mail\nMaxArraySize            = 40001\nMaxJobCount = 10000\n"
+    monkeypatch.setattr(export.shutil, "which", lambda name: "/usr/bin/scontrol")
+    monkeypatch.setattr(
+        export.subprocess,
+        "run",
+        lambda *a, **k: subprocess.CompletedProcess(a, 0, stdout=config, stderr=""),
+    )
+    assert export.slurm_max_array_size() == 40001
+
+    def fail(*a, **k):
+        raise subprocess.CalledProcessError(1, "scontrol")
+
+    monkeypatch.setattr(export.subprocess, "run", fail)
+    assert export.slurm_max_array_size() is None
+
+
+def _fake_bin(bin_dir: Path) -> None:
+    """``python`` echoes its arguments; ``java`` exists (the scripts check both)."""
+    bin_dir.mkdir(exist_ok=True)
+    for name in ("python", "java"):
+        fake = bin_dir / name
+        fake.write_text('#!/usr/bin/env bash\necho "$@"\n')
+        fake.chmod(0o755)
+
+
+def test_slurm_array_script_adds_offset(tmp_path, template_writer):
+    import subprocess
+
+    run_dir = tmp_path / "run"
+    export.export_run(_spec(), run_dir, SAMPLE)
+    bin_dir = tmp_path / "bin"
+    _fake_bin(bin_dir)
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "SLURM_ARRAY_TASK_ID": "3"}
+    script = str(run_dir / export.SLURM_ARRAY_FILENAME)
+    res = subprocess.run(
+        ["bash", script, "2", "1001"], capture_output=True, text=True, cwd=run_dir, env=env
+    )
+    assert res.returncode == 0 and "--generation 2 --index 1004" in res.stdout
+    res = subprocess.run(
+        ["bash", script, "2"], capture_output=True, text=True, cwd=run_dir, env=env
+    )
+    assert res.returncode == 0 and "--index 3" in res.stdout
 
 
 def test_template_gets_simulation_settings(tmp_path):
@@ -178,3 +275,103 @@ def test_invalid_spec_and_missing_files(tmp_path, template_writer):
 def test_run_command_quotes_spaces():
     assert export.run_command(Path("/r")) == "python -m inverse_design.gui.run /r/run_spec.json"
     assert '"/my runs/x/run_spec.json"' in export.run_command(Path("/my runs/x"))
+
+
+def test_copy_jar_makes_run_dir_portable(tmp_path, template_writer):
+    jar = tmp_path / "src" / "arcade-x.jar"
+    jar.parent.mkdir()
+    jar.write_bytes(b"jar")
+    run_dir = tmp_path / "run"
+    spec_path = export.export_run(_spec(jar_path=str(jar)), run_dir, SAMPLE, copy_jar=True)
+    assert (run_dir / "arcade-x.jar").read_bytes() == b"jar"
+    moved = tmp_path / "elsewhere"
+    run_dir.rename(moved)  # as after rsync to a cluster
+    loaded = load_spec(moved / SPEC_FILENAME)
+    assert loaded.jar_path == "arcade-x.jar"
+    assert loaded.resolve(loaded.jar_path) == (moved / "arcade-x.jar").resolve()
+    # re-exporting the loaded run in place: source JAR == destination
+    export.export_run(loaded, moved, moved / TEMPLATE_FILENAME, copy_jar=True)
+    assert (moved / "arcade-x.jar").read_bytes() == b"jar"
+    assert "copy of the ARCADE JAR" in (moved / export.README_FILENAME).read_text()
+
+
+def test_copy_jar_needs_an_existing_jar(tmp_path, template_writer):
+    with pytest.raises(export.ExportError, match="Cannot copy the ARCADE JAR"):
+        export.export_run(
+            _spec(jar_path=str(tmp_path / "no.jar")), tmp_path / "r", SAMPLE, copy_jar=True
+        )
+    assert not (tmp_path / "r").exists()
+
+
+def test_cluster_settings_fill_the_slurm_files(tmp_path, template_writer):
+    cluster = ClusterSettings(
+        account="cheme",
+        partition="compute",
+        env_setup="module load coenv/jdk/17.0.8\nsource /g/ded_env/bin/activate",
+        job_time="2-00:00:00",
+        task_time="01:00:00",
+        mem_per_cpu="8G",
+    )
+    run_dir = tmp_path / "run"
+    export.export_run(replace(_spec(), cluster=cluster), run_dir, SAMPLE)
+    run_text = (run_dir / export.SLURM_RUN_FILENAME).read_text()
+    array_text = (run_dir / export.SLURM_ARRAY_FILENAME).read_text()
+    for text in (run_text, array_text):
+        assert "#SBATCH --account=cheme\n" in text and "#SBATCH --partition=compute\n" in text
+        assert "#SBATCH --mem-per-cpu=8G\n" in text and "source ./env.sh" in text
+    assert "#SBATCH --time=2-00:00:00\n" in run_text and "--cpus-per-task=8\n" in run_text
+    assert "#SBATCH --time=01:00:00\n" in array_text
+    # Slurm sends SIGTERM to the batch script only: each layer execs, so it reaches Python.
+    assert "\nexec bash ./run.sh " in run_text
+    env_text = (run_dir / export.ENV_FILENAME).read_text()
+    assert env_text.endswith("module load coenv/jdk/17.0.8\nsource /g/ded_env/bin/activate\n")
+    assert load_spec(run_dir / SPEC_FILENAME).cluster == cluster
+
+
+def test_empty_cluster_settings_leave_placeholders(tmp_path, template_writer):
+    run_dir = tmp_path / "run"
+    export.export_run(_spec(), run_dir, SAMPLE)
+    text = (run_dir / export.SLURM_RUN_FILENAME).read_text()
+    assert "##SBATCH --account=<account>" in text and "#SBATCH --account=" not in text.replace(
+        "##SBATCH", ""
+    )
+    env_lines = (run_dir / export.ENV_FILENAME).read_text().splitlines()
+    assert all(line.startswith("#") for line in env_lines)
+
+
+def test_cluster_settings_reject_injected_lines(tmp_path, template_writer):
+    bad = replace(_spec(), cluster=ClusterSettings(partition="compute\n#SBATCH --x"))
+    with pytest.raises(export.ExportError, match="one word"):
+        export.export_run(bad, tmp_path / "r", SAMPLE)
+    assert "must not be empty" in " ".join(ClusterSettings(task_time="").problems())
+
+
+def test_spec_without_cluster_block_loads_defaults(tmp_path, template_writer):
+    import json
+
+    spec_path = export.export_run(_spec(), tmp_path / "run", SAMPLE)
+    data = json.loads(spec_path.read_text())
+    del data["cluster"]
+    spec_path.write_text(json.dumps(data))
+    assert load_spec(spec_path).cluster == ClusterSettings()
+
+
+def test_slurm_run_script_runs_run_sh(tmp_path, template_writer):
+    import subprocess
+
+    run_dir = tmp_path / "run"
+    export.export_run(_spec(), run_dir, SAMPLE)
+    _fake_bin(tmp_path / "bin")
+    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}"}
+    script = str(run_dir / export.SLURM_RUN_FILENAME)
+    res = subprocess.run(
+        ["bash", script],
+        capture_output=True,
+        text=True,
+        cwd=run_dir,
+        env={**env, "SLURM_CPUS_PER_TASK": "3"},
+    )
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip().endswith("run_spec.json --n-cpu 3")
+    res = subprocess.run(["bash", script], capture_output=True, text=True, cwd=tmp_path, env=env)
+    assert res.returncode == 2 and "Submit from the run directory" in res.stderr

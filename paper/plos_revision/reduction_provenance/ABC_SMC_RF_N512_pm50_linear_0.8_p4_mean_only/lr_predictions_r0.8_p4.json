@@ -1,0 +1,135 @@
+{
+  "parameter_categorization": {
+    "independent_parameters": {
+      "description": "Parameters in disconnected graphs with only one node - no correlations with others",
+      "count": 19,
+      "parameters": [
+        {
+          "parameter_name": "CELL_VOLUME_MU",
+          "parameter_index": 0
+        },
+        {
+          "parameter_name": "NECROTIC_FRACTION",
+          "parameter_index": 1
+        },
+        {
+          "parameter_name": "ACCURACY",
+          "parameter_index": 2
+        },
+        {
+          "parameter_name": "COMPRESSION_TOLERANCE",
+          "parameter_index": 3
+        },
+        {
+          "parameter_name": "SYNTHESIS_DURATION_MU",
+          "parameter_index": 4
+        },
+        {
+          "parameter_name": "BASAL_ENERGY_MU",
+          "parameter_index": 5
+        },
+        {
+          "parameter_name": "PROLIFERATION_ENERGY_MU",
+          "parameter_index": 6
+        },
+        {
+          "parameter_name": "MIGRATION_ENERGY_MU",
+          "parameter_index": 7
+        },
+        {
+          "parameter_name": "METABOLIC_PREFERENCE_MU",
+          "parameter_index": 8
+        },
+        {
+          "parameter_name": "CONVERSION_FRACTION_MU",
+          "parameter_index": 9
+        },
+        {
+          "parameter_name": "RATIO_GLUCOSE_PYRUVATE_MU",
+          "parameter_index": 10
+        },
+        {
+          "parameter_name": "LACTATE_RATE_MU",
+          "parameter_index": 11
+        },
+        {
+          "parameter_name": "AUTOPHAGY_RATE_MU",
+          "parameter_index": 12
+        },
+        {
+          "parameter_name": "GLUCOSE_UPTAKE_RATE_MU",
+          "parameter_index": 13
+        },
+        {
+          "parameter_name": "ATP_PRODUCTION_RATE_MU",
+          "parameter_index": 14
+        },
+        {
+          "parameter_name": "MIGRATORY_THRESHOLD_MU",
+          "parameter_index": 15
+        },
+        {
+          "parameter_name": "GLUCOSE_CONCENTRATION",
+          "parameter_index": 16
+        },
+        {
+          "parameter_name": "OXYGEN_CONCENTRATION",
+          "parameter_index": 17
+        },
+        {
+          "parameter_name": "CAPILLARY_DENSITY",
+          "parameter_index": 18
+        }
+      ]
+    },
+    "root_parameters": {
+      "description": "Starting nodes in multi-parameter graphs - highest degree and correlation",
+      "count": 0,
+      "parameters": []
+    },
+    "derived_parameters": {
+      "description": "Parameters predicted from root parameters using the models below",
+      "count": 0,
+      "parameters": []
+    }
+  },
+  "prediction_models": {
+    "description": "Linear regression models to predict derived parameters from root parameters",
+    "total_models": 0,
+    "models": []
+  },
+  "algorithm_settings": {
+    "correlation_threshold": 0.8,
+    "minimum_r_squared": 0.1
+  },
+  "sampling_instructions": {
+    "description": "For efficient data collection, only sample these parameters:",
+    "parameters_to_sample": {
+      "independent": [
+        "CELL_VOLUME_MU",
+        "NECROTIC_FRACTION",
+        "ACCURACY",
+        "COMPRESSION_TOLERANCE",
+        "SYNTHESIS_DURATION_MU",
+        "BASAL_ENERGY_MU",
+        "PROLIFERATION_ENERGY_MU",
+        "MIGRATION_ENERGY_MU",
+        "METABOLIC_PREFERENCE_MU",
+        "CONVERSION_FRACTION_MU",
+        "RATIO_GLUCOSE_PYRUVATE_MU",
+        "LACTATE_RATE_MU",
+        "AUTOPHAGY_RATE_MU",
+        "GLUCOSE_UPTAKE_RATE_MU",
+        "ATP_PRODUCTION_RATE_MU",
+        "MIGRATORY_THRESHOLD_MU",
+        "GLUCOSE_CONCENTRATION",
+        "OXYGEN_CONCENTRATION",
+        "CAPILLARY_DENSITY"
+      ],
+      "root": []
+    },
+    "total_parameters_to_sample": 19,
+    "total_parameters_available": 19,
+    "reduction_efficiency": "0.0%"
+  }
+}

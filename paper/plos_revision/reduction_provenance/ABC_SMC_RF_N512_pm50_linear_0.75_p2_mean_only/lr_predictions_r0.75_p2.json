@@ -1,0 +1,265 @@
+{
+  "parameter_categorization": {
+    "independent_parameters": {
+      "description": "Parameters in disconnected graphs with only one node - no correlations with others",
+      "count": 12,
+      "parameters": [
+        {
+          "parameter_name": "CELL_VOLUME_MU",
+          "parameter_index": 0
+        },
+        {
+          "parameter_name": "ACCURACY",
+          "parameter_index": 2
+        },
+        {
+          "parameter_name": "COMPRESSION_TOLERANCE",
+          "parameter_index": 3
+        },
+        {
+          "parameter_name": "SYNTHESIS_DURATION_MU",
+          "parameter_index": 4
+        },
+        {
+          "parameter_name": "BASAL_ENERGY_MU",
+          "parameter_index": 5
+        },
+        {
+          "parameter_name": "MIGRATION_ENERGY_MU",
+          "parameter_index": 7
+        },
+        {
+          "parameter_name": "METABOLIC_PREFERENCE_MU",
+          "parameter_index": 8
+        },
+        {
+          "parameter_name": "CONVERSION_FRACTION_MU",
+          "parameter_index": 9
+        },
+        {
+          "parameter_name": "AUTOPHAGY_RATE_MU",
+          "parameter_index": 12
+        },
+        {
+          "parameter_name": "GLUCOSE_UPTAKE_RATE_MU",
+          "parameter_index": 13
+        },
+        {
+          "parameter_name": "OXYGEN_CONCENTRATION",
+          "parameter_index": 17
+        },
+        {
+          "parameter_name": "CAPILLARY_DENSITY",
+          "parameter_index": 18
+        }
+      ]
+    },
+    "root_parameters": {
+      "description": "Starting nodes in multi-parameter graphs - highest degree and correlation",
+      "count": 2,
+      "parameters": [
+        {
+          "parameter_name": "NECROTIC_FRACTION",
+          "parameter_index": 1,
+          "graph_id": 1,
+          "graph_size": 2,
+          "connections": 1
+        },
+        {
+          "parameter_name": "GLUCOSE_CONCENTRATION",
+          "parameter_index": 16,
+          "graph_id": 2,
+          "graph_size": 5,
+          "connections": 4
+        }
+      ]
+    },
+    "derived_parameters": {
+      "description": "Parameters predicted from root parameters using the models below",
+      "count": 5,
+      "parameters": [
+        {
+          "parameter_name": "ATP_PRODUCTION_RATE_MU",
+          "parameter_index": 14,
+          "graph_id": 1,
+          "root_parameter": "NECROTIC_FRACTION"
+        },
+        {
+          "parameter_name": "PROLIFERATION_ENERGY_MU",
+          "parameter_index": 6,
+          "graph_id": 2,
+          "root_parameter": "GLUCOSE_CONCENTRATION"
+        },
+        {
+          "parameter_name": "RATIO_GLUCOSE_PYRUVATE_MU",
+          "parameter_index": 10,
+          "graph_id": 2,
+          "root_parameter": "GLUCOSE_CONCENTRATION"
+        },
+        {
+          "parameter_name": "LACTATE_RATE_MU",
+          "parameter_index": 11,
+          "graph_id": 2,
+          "root_parameter": "GLUCOSE_CONCENTRATION"
+        },
+        {
+          "parameter_name": "MIGRATORY_THRESHOLD_MU",
+          "parameter_index": 15,
+          "graph_id": 2,
+          "root_parameter": "GLUCOSE_CONCENTRATION"
+        }
+      ]
+    }
+  },
+  "prediction_models": {
+    "description": "Linear regression models to predict derived parameters from root parameters",
+    "total_models": 5,
+    "models": [
+      {
+        "target_parameter": {
+          "name": "ATP_PRODUCTION_RATE_MU",
+          "index": 14,
+          "category": "derived"
+        },
+        "predictor_parameter": {
+          "name": "NECROTIC_FRACTION",
+          "index": 1,
+          "category": "root"
+        },
+        "linear_model": {
+          "equation": "ATP_PRODUCTION_RATE_MU = 10.388292 * NECROTIC_FRACTION + 2.339830",
+          "slope": 10.388292449293765,
+          "intercept": 2.339829879763432,
+          "formula": "target = slope * predictor + intercept"
+        },
+        "prediction_quality": {
+          "correlation_r": 0.7691559859585664,
+          "r_squared": 0.5916009307358943,
+          "correlation_strength": "moderate"
+        }
+      },
+      {
+        "target_parameter": {
+          "name": "PROLIFERATION_ENERGY_MU",
+          "index": 6,
+          "category": "derived"
+        },
+        "predictor_parameter": {
+          "name": "GLUCOSE_CONCENTRATION",
+          "index": 16,
+          "category": "root"
+        },
+        "linear_model": {
+          "equation": "PROLIFERATION_ENERGY_MU = 0.099523 * GLUCOSE_CONCENTRATION + 0.000034",
+          "slope": 0.09952255210641342,
+          "intercept": 3.3615798551085035e-05,
+          "formula": "target = slope * predictor + intercept"
+        },
+        "prediction_quality": {
+          "correlation_r": 0.8255047066435668,
+          "r_squared": 0.6814580206906815,
+          "correlation_strength": "strong"
+        }
+      },
+      {
+        "target_parameter": {
+          "name": "MIGRATORY_THRESHOLD_MU",
+          "index": 15,
+          "category": "derived"
+        },
+        "predictor_parameter": {
+          "name": "PROLIFERATION_ENERGY_MU",
+          "index": 6,
+          "category": "derived"
+        },
+        "linear_model": {
+          "equation": "MIGRATORY_THRESHOLD_MU = 7633.624269 * PROLIFERATION_ENERGY_MU + 1.008726",
+          "slope": 7633.624268531809,
+          "intercept": 1.0087256832751894,
+          "formula": "target = slope * predictor + intercept"
+        },
+        "prediction_quality": {
+          "correlation_r": 0.8457692506365362,
+          "r_squared": 0.715325625322288,
+          "correlation_strength": "strong"
+        }
+      },
+      {
+        "target_parameter": {
+          "name": "RATIO_GLUCOSE_PYRUVATE_MU",
+          "index": 10,
+          "category": "derived"
+        },
+        "predictor_parameter": {
+          "name": "GLUCOSE_CONCENTRATION",
+          "index": 16,
+          "category": "root"
+        },
+        "linear_model": {
+          "equation": "RATIO_GLUCOSE_PYRUVATE_MU = -44.419381 * GLUCOSE_CONCENTRATION + 0.958009",
+          "slope": -44.41938077217172,
+          "intercept": 0.9580091760054505,
+          "formula": "target = slope * predictor + intercept"
+        },
+        "prediction_quality": {
+          "correlation_r": 0.7676604313417781,
+          "r_squared": 0.5893025378478445,
+          "correlation_strength": "moderate"
+        }
+      },
+      {
+        "target_parameter": {
+          "name": "LACTATE_RATE_MU",
+          "index": 11,
+          "category": "derived"
+        },
+        "predictor_parameter": {
+          "name": "MIGRATORY_THRESHOLD_MU",
+          "index": 15,
+          "category": "derived"
+        },
+        "linear_model": {
+          "equation": "LACTATE_RATE_MU = -0.009700 * MIGRATORY_THRESHOLD_MU + 0.202649",
+          "slope": -0.009699554703472356,
+          "intercept": 0.20264936430819838,
+          "formula": "target = slope * predictor + intercept"
+        },
+        "prediction_quality": {
+          "correlation_r": 0.753205298689587,
+          "r_squared": 0.5673182219740697,
+          "correlation_strength": "moderate"
+        }
+      }
+    ]
+  },
+  "algorithm_settings": {
+    "correlation_threshold": 0.75,
+    "minimum_r_squared": 0.1
+  },
+  "sampling_instructions": {
+    "description": "For efficient data collection, only sample these parameters:",
+    "parameters_to_sample": {
+      "independent": [
+        "CELL_VOLUME_MU",
+        "ACCURACY",
+        "COMPRESSION_TOLERANCE",
+        "SYNTHESIS_DURATION_MU",
+        "BASAL_ENERGY_MU",
+        "MIGRATION_ENERGY_MU",
+        "METABOLIC_PREFERENCE_MU",
+        "CONVERSION_FRACTION_MU",
+        "AUTOPHAGY_RATE_MU",
+        "GLUCOSE_UPTAKE_RATE_MU",
+        "OXYGEN_CONCENTRATION",
+        "CAPILLARY_DENSITY"
+      ],
+      "root": [
+        "NECROTIC_FRACTION",
+        "GLUCOSE_CONCENTRATION"
+      ]
+    },
+    "total_parameters_to_sample": 14,
+    "total_parameters_available": 19,
+    "reduction_efficiency": "26.3%"
+  }
+}

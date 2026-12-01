@@ -19,6 +19,7 @@ from PySide6.QtGui import QAction, QColor, QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -49,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from inverse_design.gui import constraints, export, metrics_plugin, xml_template
 from inverse_design.gui.spec import (
+    ClusterSettings,
     SPEC_FILENAME,
     DetectedParam,
     Hyperparameters,
@@ -66,9 +68,9 @@ JAR_FILTER = "ARCADE JAR (*.jar);;All files (*)"
 PY_FILTER = "Python file (*.py);;All files (*)"
 SPEC_FILTER = f"Run spec ({SPEC_FILENAME} *.json);;All files (*)"
 STAGE_NAMES = (
-    "Screen 1 — Template & parameters",
+    "Screen 1 — ARCADE template & parameters",
     "Screen 2 — Target metrics",
-    "Screen 3 — Run settings & export",
+    "Screen 3 — DED settings & export",
 )
 PRIMARY_STYLE = "font-weight: bold; background: #d8e8d2;"
 SMALL_BUTTON_STYLE = "min-height: 0px; padding: 2px 10px;"
@@ -80,11 +82,26 @@ CUSTOM_HELP = (
     "median across seeds (column <name>) and the SD across seeds (column <name>_std)."
 )
 CLUSTER_NOTE = (
-    "The run directory is self-contained. On a cluster: copy the folder (or export it "
-    "straight to a shared filesystem), activate a Python environment with inverse_design "
-    "installed and Java available, check that jar_path in run_spec.json points to the "
-    "cluster's ARCADE JAR, and call run.sh from a batch job (e.g. Slurm with "
-    "--cpus-per-task set to n_cpu)."
+    "The GUI only writes the run directory; run.sh is the DED driver and runs every "
+    "generation (write inputs, run ARCADE, compute metrics, weight, perturb) until "
+    "final_particles.csv and final_summary.png exist. Re-running it resumes. On a Slurm "
+    "cluster, copy the folder there (rsync), then: source env.sh && bash run.sh --dry-run; "
+    "then either sbatch slurm_run.sh (one job), or per generation bash run.sh --prepare-only "
+    "and sbatch the slurm_array.sh line it prints. README.txt in the folder lists the steps."
+)
+SLURM_NOTE = (
+    "Written into env.sh, slurm_run.sh and slurm_array.sh of the run directory. Leave a "
+    "field empty to fill it in on the cluster instead. env.sh must load Java 17+ and "
+    "activate the Python environment with inverse_design installed."
+)
+ENV_PLACEHOLDER = (
+    "e.g. (Hyak)\nmodule load conda coenv/jdk/17.0.8\n"
+    "conda activate /gscratch/<group>/<user>/ded_env"
+)
+DED_NOTE = (
+    "These settings control the DED search, not a single simulation: each generation "
+    "tries 'Particles per generation' parameter sets, and every particle runs the ARCADE "
+    "settings of Screen 1 (all its seeds)."
 )
 
 
@@ -262,6 +279,23 @@ class CustomMetricTestWorker(QThread):
             self.failed.emit(traceback.format_exc())
 
 
+class TextReportDialog(QDialog):
+    """Read-only monospace text, e.g. the dry-run report."""
+
+    def __init__(self, parent: QWidget, title: str, text: str) -> None:
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(820, 520)
+        layout = QVBoxLayout(self)
+        view = QPlainTextEdit(text)
+        view.setReadOnly(True)
+        view.setStyleSheet("QPlainTextEdit { font-family: Menlo, Consolas, monospace; }")
+        layout.addWidget(view, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+
 class MetricTestDialog(QDialog):
     """Per-seed values and errors of each custom metric on one sample particle."""
 
@@ -316,6 +350,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.hidden_hyper = Hyperparameters()  # keeps fields the form does not show
         self.test_worker: Optional[CustomMetricTestWorker] = None
         self.last_export: Optional[Path] = None
+        self.last_dry_run: Optional[tuple[bool, str]] = None
         self._configure_window()
         self._build_ui()
         self._load_builtin_metrics()
@@ -476,7 +511,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.template_edit = self._path_row(grid, 0, "ARCADE XML template", self.choose_template)
         self.template_edit.setReadOnly(True)
         self.jar_edit = self._path_row(grid, 1, "ARCADE JAR", self.choose_jar)
-        self.jar_edit.setPlaceholderText("path to arcade.jar (as seen where the run executes)")
+        self.jar_edit.setPlaceholderText("path to the ARCADE JAR on this computer")
         self.jar_edit.textChanged.connect(self.refresh_validation)
         open_run = QPushButton("Open existing run_spec.json…")
         open_run.clicked.connect(self.choose_run_spec)
@@ -495,7 +530,7 @@ class ArcadeSetupWindow(QMainWindow):
         return box
 
     def _build_sim_box(self) -> QGroupBox:
-        box = QGroupBox("Simulation settings (applied to every particle)")
+        box = QGroupBox("ARCADE simulation settings (run for every particle)")
         grid = QGridLayout(box)
         self.seeds_spin = QSpinBox()
         self.seeds_spin.setRange(1, 10000)
@@ -591,7 +626,8 @@ class ArcadeSetupWindow(QMainWindow):
             self.sim_status.setStyleSheet("color: #2d6a2d;")
             self.sim_status.setText(
                 f"{snaps} snapshot intervals per seed; seeds {sim.seed_start}–"
-                f"{sim.seed_start + sim.seeds - 1}. 1 tick = 1 minute."
+                f"{sim.seed_start + sim.seeds - 1}. 1 tick = 1 minute. "
+                f"1 particle = 1 parameter set = {sim.seeds} ARCADE runs."
             )
 
     @staticmethod
@@ -966,18 +1002,23 @@ class ArcadeSetupWindow(QMainWindow):
     def _build_screen3(self) -> QWidget:
         root, layout = self._content(
             STAGE_NAMES[2],
-            "Set the calibration hyperparameters and where to write the run directory. The GUI "
-            "only exports the run; it does not run ARCADE.",
+            "Set the DED (random-forest-weighted sequential calibration) hyperparameters and "
+            "where to write the run directory. Screen 1 set how ARCADE simulates one parameter "
+            "set; this screen sets how DED searches over parameter sets. The GUI exports the "
+            "run; run.sh then runs every generation.",
         )
         top = QHBoxLayout()
         top.addWidget(self._build_hyper_box(), 1)
-        top.addWidget(self._build_output_box(), 2)
+        right = QVBoxLayout()
+        right.addWidget(self._build_output_box())
+        right.addWidget(self._build_cluster_box())
+        top.addLayout(right, 2)
         layout.addLayout(top)
 
         check_box = QGroupBox("Validation")
         check_layout = QVBoxLayout(check_box)
         self.validation_list = QListWidget()
-        self.validation_list.setFixedHeight(120)
+        self.validation_list.setFixedHeight(76)
         check_layout.addWidget(self.validation_list)
         layout.addWidget(check_box)
 
@@ -991,6 +1032,14 @@ class ArcadeSetupWindow(QMainWindow):
         open_run.clicked.connect(self.choose_run_spec)
         action_row.addWidget(open_run)
         action_row.addStretch(1)
+        self.dry_run_button = QPushButton("Dry run")
+        self.dry_run_button.setToolTip(
+            "Check the exported run directory (Java, JAR, template, metrics) and show the "
+            "plan, as run.sh --dry-run does. Export first."
+        )
+        self.dry_run_button.setEnabled(False)
+        self.dry_run_button.clicked.connect(self.dry_run)
+        action_row.addWidget(self.dry_run_button)
         self.export_button = QPushButton("Export run directory")
         self.export_button.setStyleSheet(PRIMARY_STYLE)
         self.export_button.clicked.connect(self.export_run_dir)
@@ -1020,8 +1069,11 @@ class ArcadeSetupWindow(QMainWindow):
         return root
 
     def _build_hyper_box(self) -> QGroupBox:
-        box = QGroupBox("Hyperparameters")
+        box = QGroupBox("DED hyperparameters")
         form = QFormLayout(box)
+        note = QLabel(DED_NOTE)
+        note.setWordWrap(True)
+        form.addRow(note)
         hp = Hyperparameters()
 
         def spin(value: int, low: int, high: int) -> QSpinBox:
@@ -1087,16 +1139,72 @@ class ArcadeSetupWindow(QMainWindow):
             grid.addWidget(QLabel(label), row, 0)
             grid.addWidget(edit, row, 1, 1, 2)
             edit.textChanged.connect(self.refresh_validation)
+        self.copy_jar_check = QCheckBox(
+            "Copy the ARCADE JAR into the run directory (needed to run it on another computer)"
+        )
+        self.copy_jar_check.setChecked(True)
+        self.copy_jar_check.toggled.connect(self.refresh_validation)
+        grid.addWidget(self.copy_jar_check, 3, 0, 1, 3)
         layout_note = QLabel(
-            "The run directory receives run_spec.json, template.xml, custom_metrics.py (if "
-            "used), run.sh and README.txt. Subfolders are relative to it: inputs get "
-            "iter_<g>/inputs/input_<i>.xml; outputs get ARCADE results plus per-generation "
-            "final_metrics.csv and all_param_df.csv."
+            "The run directory receives run_spec.json, template.xml, the JAR (if copied), "
+            "custom_metrics.py (if used), run.sh, env.sh, slurm_run.sh, slurm_array.sh and "
+            "README.txt. Subfolders are relative to it: inputs get iter_<g>/inputs/input_<i>.xml; "
+            "outputs get ARCADE results plus per-generation final_metrics.csv and "
+            "all_param_df.csv."
         )
         layout_note.setWordWrap(True)
-        grid.addWidget(layout_note, 3, 0, 1, 3)
-        grid.setRowStretch(4, 1)
+        grid.addWidget(layout_note, 4, 0, 1, 3)
+        grid.setRowStretch(5, 1)
         return box
+
+    def _build_cluster_box(self) -> QGroupBox:
+        box = QGroupBox("Slurm cluster (optional)")
+        form = QFormLayout(box)
+        note = QLabel(SLURM_NOTE)
+        note.setWordWrap(True)
+        form.addRow(note)
+        defaults = ClusterSettings()
+        self.account_edit = QLineEdit(defaults.account)
+        self.account_edit.setPlaceholderText("your Slurm account (on Hyak: hyakalloc)")
+        self.partition_edit = QLineEdit(defaults.partition)
+        self.partition_edit.setPlaceholderText("e.g. compute")
+        self.job_time_edit = QLineEdit(defaults.job_time)
+        self.task_time_edit = QLineEdit(defaults.task_time)
+        self.mem_edit = QLineEdit(defaults.mem_per_cpu)
+        self.env_edit = QPlainTextEdit(defaults.env_setup)
+        self.env_edit.setPlaceholderText(ENV_PLACEHOLDER)
+        self.env_edit.setFixedHeight(64)
+        self.env_edit.setStyleSheet("QPlainTextEdit { font-family: Menlo, Consolas, monospace; }")
+        for label, widget in (
+            ("Account", self.account_edit),
+            ("Partition", self.partition_edit),
+            ("Time limit, one job (slurm_run.sh)", self.job_time_edit),
+            ("Time limit, one array task", self.task_time_edit),
+            ("Memory per CPU", self.mem_edit),
+            ("Environment setup (env.sh)", self.env_edit),
+        ):
+            form.addRow(label, widget)
+            if isinstance(widget, QLineEdit):
+                widget.textChanged.connect(self.refresh_validation)
+        return box
+
+    def cluster_settings(self) -> ClusterSettings:
+        return ClusterSettings(
+            account=self.account_edit.text().strip(),
+            partition=self.partition_edit.text().strip(),
+            env_setup=self.env_edit.toPlainText().strip(),
+            job_time=self.job_time_edit.text().strip(),
+            task_time=self.task_time_edit.text().strip(),
+            mem_per_cpu=self.mem_edit.text().strip(),
+        )
+
+    def set_cluster_settings(self, cluster: ClusterSettings) -> None:
+        self.account_edit.setText(cluster.account)
+        self.partition_edit.setText(cluster.partition)
+        self.env_edit.setPlainText(cluster.env_setup)
+        self.job_time_edit.setText(cluster.job_time)
+        self.task_time_edit.setText(cluster.task_time)
+        self.mem_edit.setText(cluster.mem_per_cpu)
 
     def choose_run_dir(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Run directory")
@@ -1152,10 +1260,17 @@ class ArcadeSetupWindow(QMainWindow):
         if not jar:
             problems.append("Set the ARCADE JAR path (Screen 1).")
         elif not Path(jar).expanduser().is_file():
-            warnings.append(
-                "The ARCADE JAR does not exist on this computer; fine if the run executes "
-                "elsewhere, but check jar_path there."
-            )
+            if self.copy_jar_check.isChecked():
+                problems.append(
+                    "The ARCADE JAR does not exist on this computer, so it cannot be copied "
+                    "into the run directory. Fix the path, or untick the copy option and set "
+                    "jar_path in run_spec.json where the run executes."
+                )
+            else:
+                warnings.append(
+                    "The ARCADE JAR does not exist on this computer; fine if the run executes "
+                    "elsewhere, but check jar_path there."
+                )
         params, param_problems = self.selected_parameters()
         problems += param_problems
         builtin, builtin_problems = self.builtin_table.selected("builtin")
@@ -1181,6 +1296,7 @@ class ArcadeSetupWindow(QMainWindow):
             hyperparameters=self.hyperparameters(),
             paths=RunPaths(input_dir=in_dir, output_dir=out_dir),
             custom_metrics_file=self.custom_file,
+            cluster=self.cluster_settings(),
         )
         for problem in spec.validate():
             if problem not in problems:
@@ -1225,29 +1341,52 @@ class ArcadeSetupWindow(QMainWindow):
         run_dir = self._run_dir()
         assert run_dir is not None
         custom = self.custom_file if self.custom_file and not self.custom_error else None
+        copy_jar = self.copy_jar_check.isChecked()
         try:
             try:
-                spec_path = export.export_run(spec, run_dir, self.template_path, custom)
+                spec_path = export.export_run(
+                    spec, run_dir, self.template_path, custom, copy_jar=copy_jar
+                )
             except export.RunDirConflict as exc:
                 answer = QMessageBox.question(
                     self,
                     "Overwrite run directory?",
-                    f"{exc}\n\nOverwrite its run_spec.json, template.xml, run.sh and README.txt?",
+                    f"{exc}\n\nOverwrite its run_spec.json, template.xml and scripts (run.sh, "
+                    "env.sh, slurm_run.sh, slurm_array.sh, README.txt)?",
                 )
                 if answer != QMessageBox.StandardButton.Yes:
                     return None
                 spec_path = export.export_run(
-                    spec, run_dir, self.template_path, custom, overwrite=True
+                    spec, run_dir, self.template_path, custom, overwrite=True, copy_jar=copy_jar
                 )
         except Exception as exc:
             self._error("Export failed", f"{type(exc).__name__}: {exc}")
             return None
         self.last_export = spec_path
+        self.dry_run_button.setEnabled(True)
         self._update_command()
         self.export_status.setText(f"Exported to {spec_path.parent}. Run it with:")
         self.export_status.setStyleSheet("color: #2d6a2d; font-weight: bold;")
         self.statusBar().showMessage(f"Exported {spec_path}")
         return spec_path
+
+    def dry_run(self) -> Optional[bool]:
+        """Run the ``--dry-run`` checks on the last export and show the report."""
+        if self.last_export is None:
+            return None
+        from inverse_design.gui import run as gui_run  # heavy imports; only when needed
+        from inverse_design.gui.spec import load_spec
+
+        try:
+            ok, text = gui_run.dry_run_report(load_spec(self.last_export))
+        except Exception as exc:
+            ok, text = False, f"{type(exc).__name__}: {exc}"
+        self.last_dry_run = (ok, text)
+        TextReportDialog(self, "Dry run: " + ("OK" if ok else "problems found"), text).exec()
+        self.statusBar().showMessage(
+            "Dry run OK." if ok else "Dry run found problems; see the report.", 6000
+        )
+        return ok
 
     def choose_run_spec(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Open run_spec.json", "", SPEC_FILTER)
@@ -1265,7 +1404,10 @@ class ArcadeSetupWindow(QMainWindow):
         if template is None or not self.load_template(template, apply_settings=False):
             return False
         self.set_simulation_settings(spec.simulation)
-        self.jar_edit.setText(spec.jar_path)
+        self.jar_edit.setText(str(spec.resolve(spec.jar_path)) if spec.jar_path else "")
+        self.copy_jar_check.setChecked(
+            bool(spec.jar_path) and not Path(spec.jar_path).is_absolute()
+        )
         missing = self.apply_parameters(spec.parameters)
         custom_path = spec.resolve(spec.custom_metrics_file)
         if custom_path is not None:
@@ -1276,6 +1418,7 @@ class ArcadeSetupWindow(QMainWindow):
         missing += self.custom_table.apply([m for m in spec.metrics if m.source == "custom"])
         self._refresh_metric_count()
         self.set_hyperparameters(spec.hyperparameters)
+        self.set_cluster_settings(spec.cluster)
         self.input_dir_edit.setText(spec.paths.input_dir)
         self.output_dir_edit.setText(spec.paths.output_dir)
         if spec.base_dir is not None:
@@ -1283,6 +1426,8 @@ class ArcadeSetupWindow(QMainWindow):
             self.export_status.setText(
                 f"Opened the run in {spec.base_dir}; export again to save changes. Run it with:"
             )
+        self.last_export = Path(path).expanduser().resolve()
+        self.dry_run_button.setEnabled(True)
         self.refresh_validation()
         if missing:
             self._error(

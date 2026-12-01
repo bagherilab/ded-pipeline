@@ -91,6 +91,10 @@ def fake_backend(monkeypatch):
 def test_pages_switch(qapp, dialogs):
     window = gui_app.ArcadeSetupWindow()
     window.show()
+    assert "ARCADE" in gui_app.STAGE_NAMES[0] and "DED" in gui_app.STAGE_NAMES[2]
+    titles = {box.title() for box in window.findChildren(gui_app.QGroupBox)}
+    assert "DED hyperparameters" in titles
+    assert any(t.startswith("ARCADE simulation settings") for t in titles)
     for index in (1, 2, 1, 0):
         window.go_to(index)
         qapp.processEvents()
@@ -100,7 +104,7 @@ def test_pages_switch(qapp, dialogs):
     window.close()
 
 
-def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path):
+def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch):
     window = gui_app.ArcadeSetupWindow()
     assert window.load_template(SAMPLE)
     assert window.param_table.rowCount() == 3
@@ -120,23 +124,49 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path):
         [MetricSpec("n_cells", "builtin", 120.0), MetricSpec("doub_time_std", "builtin", 2.0)]
     )
     window.run_dir_edit.setText(str(tmp_path / "run"))
+    window.account_edit.setText("cheme")
+    window.env_edit.setPlainText("module load coenv/jdk/17.0.8")
     window.go_to(2)
     qapp.processEvents()
 
     spec, problems, _ = window.collect_spec()
     assert problems == []
+    assert spec.cluster.account == "cheme" and spec.cluster.partition == ""
     assert [m.name for m in spec.metrics] == ["n_cells", "doub_time_std"]
     assert spec.parameters[2].min == pytest.approx(0.001)
 
+    assert not window.dry_run_button.isEnabled()
     spec_path = window.export_run_dir()
     assert spec_path is not None and spec_path.is_file(), dialogs
+    assert (spec_path.parent / "arcade.jar").is_file()  # copied by default
+    assert "#SBATCH --account=cheme" in (spec_path.parent / "slurm_run.sh").read_text()
+    assert "module load coenv/jdk/17.0.8" in (spec_path.parent / "env.sh").read_text()
     assert export.run_command(spec_path.parent) == window.command_edit.text()
+    assert window.dry_run_button.isEnabled()
+    reports: list = []
+    monkeypatch.setattr(gui_app.TextReportDialog, "exec", lambda self: reports.append(self))
+    ok = window.dry_run()
+    assert isinstance(ok, bool) and len(reports) == 1
+    assert window.last_dry_run[0] is ok
+    assert "ARCADE calibration plan" in window.last_dry_run[1]
 
     other = gui_app.ArcadeSetupWindow()
     assert other.load_run_spec(spec_path)
     assert len(other.selected_parameters()[0]) == 3
     assert other.collect_spec()[1] == []
     assert other.builtin_table.state()["doub_time_std"] == (True, "2")
+    assert other.jar_edit.text() == str(spec_path.parent / "arcade.jar")
+    assert other.copy_jar_check.isChecked() and other.account_edit.text() == "cheme"
+    assert other.export_run_dir() == spec_path  # re-export in place keeps the JAR copy
+
+    window.account_edit.setText("two words")
+    assert any("one word" in p for p in window.collect_spec()[1])
+    window.account_edit.setText("")
+    window.jar_edit.setText(str(tmp_path / "missing.jar"))
+    assert any("cannot be copied" in p for p in window.collect_spec()[1])
+    window.copy_jar_check.setChecked(False)
+    _, problems, warnings = window.collect_spec()
+    assert problems == [] and any("does not exist" in w for w in warnings)
     window.close()
     other.close()
 
