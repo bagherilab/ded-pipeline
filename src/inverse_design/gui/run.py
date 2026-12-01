@@ -435,10 +435,16 @@ def format_candidates(spec: RunSpec, candidates: pd.DataFrame) -> str:
             f"the highest-weight particle ({best[core.INPUT_FOLDER]})."
         )
     else:
+        n = len(candidates)
+        found = (
+            "1 particle-density maximum"
+            if n == 1
+            else f"{n} particle-density maxima (separate regions of parameter space)"
+        )
         head = (
-            f"  {len(candidates)} particle-density maxima (separate regions that fit the "
-            f"targets). Candidate 1, at the highest density ({int(best['n_particles'])} "
-            f"particles nearby), is {best[core.INPUT_FOLDER]}."
+            f"  {found} in the last generation. Candidate 1, at the highest density "
+            f"({int(best['n_particles'])} particles nearby), is {best[core.INPUT_FOLDER]}; "
+            "compare its metrics with the targets below."
         )
     width = max([len(m.name) for m in spec.metrics] + [6])
     lines = [head, f"  {'metric':<{width}}  {'target':>12}  {'candidate 1':>12}"]
