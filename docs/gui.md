@@ -8,7 +8,7 @@ editing JSON or Python. The work has two stages:
 | Stage | Tool | What it does | What you get |
 |---|---|---|---|
 | 1. Set up | GUI (`python -m inverse_design.gui`) | collects the ARCADE template, perturbed parameters, target metrics and DED hyperparameters | a run directory: `run_spec.json`, `template.xml`, the ARCADE JAR, `custom_metrics.py`, `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt` |
-| 2. Run | `run.sh` (the DED driver) | every generation: write ARCADE inputs → run ARCADE → compute metrics → random-forest weights → perturb into the next generation; resumes after an interruption | `arcade_outputs/final_particles.csv` and `arcade_outputs/final_summary.png` |
+| 2. Run | `run.sh` (the DED driver) | every generation: write ARCADE inputs → run ARCADE → compute metrics → random-forest weights → perturb into the next generation; resumes after an interruption | `arcade_outputs/final_particles.csv`, `final_candidates.csv` and `final_summary.png` |
 
 The GUI does not run ARCADE itself: a calibration is thousands of simulations
 (particles × generations × seeds), so stage 2 runs on a cluster; a personal
@@ -32,7 +32,7 @@ Paths below are relative to the exported run directory; `g` is the generation
 | Run ARCADE | `input_i.xml`, the JAR | `arcade_outputs/iter_g/inputs/input_i/` (CELLS and LOCATIONS snapshots per seed and time point); log in `arcade_outputs/simulation_run.log` |
 | Metrics | the ARCADE outputs, `custom_metrics.py` | `arcade_outputs/iter_g/all_param_df.csv`, `final_metrics.csv` |
 | Weights | `all_param_df.csv`, `final_metrics.csv`, `targets.json` | `arcade_outputs/iter_g/weights.csv`, `ess.json` |
-| After the last generation | the last generation's tables and weights | `arcade_outputs/final_particles.csv`, `final_summary.png` |
+| After the last generation | the last generation's tables and weights | `arcade_outputs/final_particles.csv`, `final_candidates.csv`, `final_summary.png` |
 
 Every step first checks whether its output already exists, so re-running `run.sh`
 after an interruption resumes where it stopped. With the Slurm array option,

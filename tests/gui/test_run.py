@@ -176,6 +176,24 @@ def test_full_run_layout_and_prior_box(tmp_path, fake, capsys):
     assert summary.is_file() and summary.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert "summary figure" in printed
 
+    candidates = pd.read_csv(out_root / "final_candidates.csv")
+    assert len(candidates) >= 1 and list(candidates["candidate"]) == list(
+        range(1, len(candidates) + 1)
+    )
+    assert set(candidates["input_folder"]) <= set(particles["input_folder"])
+    assert "representative parameter sets" in printed and "candidate 1" in printed
+
+
+def test_candidates_error_only_warns(tmp_path, fake, monkeypatch, caplog):
+    def boom(*args, **kwargs):
+        raise RuntimeError("no candidates")
+
+    monkeypatch.setattr(gui_run, "find_candidates", boom)
+    final = gui_run.run(load_spec(make_spec(tmp_path / "run")))
+    assert final.is_file()
+    assert not (final.parent / "final_candidates.csv").exists()
+    assert "Could not write" in caplog.text
+
 
 def test_summary_figure_error_only_warns(tmp_path, fake, monkeypatch, caplog):
     from inverse_design.gui import summary_plot

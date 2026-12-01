@@ -24,6 +24,8 @@ Layout (paths from the spec, relative to the run directory)::
     <output_dir>/targets.json                      metric -> target
     <output_dir>/final_particles.csv               last generation: labels, weight, metrics
     <output_dir>/final_summary.png                 weighted parameter / metric histograms
+    <output_dir>/final_candidates.csv              one particle per density maximum,
+                                                   densest first (see gui.candidates)
     <output_dir>/run_status.txt                    state: running, waiting (prepare-only),
                                                    finished, stopped or failed
 """
@@ -52,6 +54,7 @@ from inverse_design.gui._runner_core import (
     SpecError,
     write_status,
 )
+from inverse_design.gui.candidates import FINAL_CANDIDATES_CSV, METHOD_WEIGHT, find_candidates
 from inverse_design.gui.spec import SPEC_FILENAME, RunSpec, load_spec
 
 logger = logging.getLogger("inverse_design.gui.run")
@@ -411,13 +414,55 @@ def _run(spec: RunSpec, layout: GuiRunLayout, *, prepare_only: bool, n_cpu: Opti
     particles = pd.read_csv(path)
     print(format_summary(spec, layout, particles))
     write_summary(spec, layout, particles)
+    write_candidates(spec, layout, particles)
     write_status(
         layout,
         "finished",
         f"generation {int(particles['generation'].iloc[0]) if len(particles) else '?'}: "
-        f"{path.name} and {FINAL_SUMMARY_PNG} written",
+        f"{path.name}, {FINAL_CANDIDATES_CSV} and {FINAL_SUMMARY_PNG} written",
     )
     return path
+
+
+def format_candidates(spec: RunSpec, candidates: pd.DataFrame) -> str:
+    """Describe the candidates: how many maxima, and candidate 1's metrics vs targets."""
+    if candidates.empty:
+        return "  No candidate: no particle has every metric."
+    best = candidates.iloc[0]
+    if best["method"] == METHOD_WEIGHT:
+        head = (
+            "  Too few particles or parameters to estimate density maxima; candidate 1 is "
+            f"the highest-weight particle ({best[core.INPUT_FOLDER]})."
+        )
+    else:
+        head = (
+            f"  {len(candidates)} particle-density maxima (separate regions that fit the "
+            f"targets). Candidate 1, at the highest density ({int(best['n_particles'])} "
+            f"particles nearby), is {best[core.INPUT_FOLDER]}."
+        )
+    width = max([len(m.name) for m in spec.metrics] + [6])
+    lines = [head, f"  {'metric':<{width}}  {'target':>12}  {'candidate 1':>12}"]
+    for m in spec.metrics:
+        lines.append(f"  {m.name:<{width}}  {m.target:>12.6g}  {float(best[m.name]):>12.6g}")
+    return "\n".join(lines)
+
+
+def write_candidates(
+    spec: RunSpec, layout: GuiRunLayout, particles: pd.DataFrame
+) -> Optional[Path]:
+    """Write ``final_candidates.csv`` next to final_particles.csv; an error only warns."""
+    target = layout.output_root / FINAL_CANDIDATES_CSV
+    try:
+        candidates = find_candidates(
+            particles, [p.label for p in spec.parameters], [m.name for m in spec.metrics]
+        )
+        core.write_csv_atomic(candidates, target)
+    except Exception as exc:  # final_particles.csv is the result; this is a convenience
+        logger.warning("Could not write %s: %s", target, exc)
+        return None
+    print(f"\n  representative parameter sets: {target}")
+    print(format_candidates(spec, candidates))
+    return target
 
 
 def write_summary(spec: RunSpec, layout: GuiRunLayout, particles: pd.DataFrame) -> Optional[Path]:

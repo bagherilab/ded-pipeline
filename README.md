@@ -53,35 +53,37 @@ Python package keeps the name `inverse_design`.
 
 ## Workflow at a glance
 
-Calibrating ARCADE with the GUI takes eight steps: steps 1–4 on your computer,
-steps 5–8 on a Slurm cluster.
+Calibrating ARCADE with the GUI takes nine steps: steps 1–4 on your computer,
+steps 5–8 on a Slurm cluster, step 9 back on your computer.
 
-1. **Install** the package on your computer and download the ARCADE JAR
+1. **Install** the package and download the ARCADE JAR on your computer
    ([Installation](#installation)).
-2. **Choose an ARCADE XML template**, the model setup every simulation starts
-   from; `src/inverse_design/sample_inputs/` holds the paper's templates.
-3. **Set up the calibration in the GUI** (`poetry run python -m inverse_design.gui`):
-   pick the template and the JAR, tick the parameters to perturb and set their
-   prior ranges, choose the target metrics and their target values, and set the
-   number of particles and generations
+2. **Pick** an ARCADE XML template, the model setup every simulation starts from
+   (the paper's templates are in `src/inverse_design/sample_inputs/`).
+3. **Open** the GUI (`poetry run python -m inverse_design.gui`): select the
+   template and the JAR, tick the parameters to perturb and set their prior
+   ranges, choose the target metrics and their values, and set the number of
+   particles and generations
    ([Example](#example-set-up-an-arcade-calibration-in-the-gui)).
-4. **Export the run directory** from the GUI: one folder with the run
-   specification, the template, a copy of the JAR and the Slurm scripts.
-5. **Install the package on the cluster** (once per cluster;
+4. **Export** the run directory: the template, a copy of the JAR, the run
+   specification and the Slurm scripts in one folder.
+5. **Install** the package on the cluster (once per cluster;
    [Run on a Slurm cluster](#run-on-a-slurm-cluster)).
-6. **Copy the run directory to the cluster** with `rsync` and check it there:
+6. **Copy** the run directory to the cluster and **check** it with
    `source env.sh && bash run.sh --dry-run`.
-7. **Submit the run**: `sbatch slurm_run.sh` runs every generation in one job
-   (simulate with ARCADE, compute the metrics, weight the particles with random
-   forests, sample the next generation). Mode B spreads each generation over a
-   Slurm array instead.
-8. **Collect the results**: when `arcade_outputs/run_status.txt` says
-   `finished`, copy back `final_particles.csv` (the last generation's parameter
-   sets, each with its random-forest weight and target metrics) and
-   `final_summary.png` (weighted histograms of every perturbed parameter and
-   target metric).
-
-The result is a weighted set of parameter sets, not a single best-fit value.
+7. **Submit** `sbatch slurm_run.sh`. One job runs every generation, from gen 0 to
+   the last, without further input; resubmit only if the job hits its time
+   limit, and it resumes where it stopped.
+8. **Collect** `final_candidates.csv`, `final_particles.csv` and
+   `final_summary.png` from `arcade_outputs/` once `run_status.txt` says
+   `finished`.
+9. **Choose** a parameter set from `final_candidates.csv`. The last generation
+   usually holds several separate regions of parameter space that fit the
+   targets about equally well (equifinality). As in the paper, the run locates
+   the particle-density maxima of the last generation and lists one particle per
+   maximum, with its parameters and metrics; candidate 1 sits at the highest
+   density and is the default choice, and the other rows are alternatives
+   ([details](docs/cluster.md#results)).
 
 ## Installation
 
@@ -144,8 +146,9 @@ settings, optionally the Slurm fields, then *Export run directory* and *Dry run*
 The run directory holds `run_spec.json`, `template.xml`, a copy of the JAR,
 `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh` and a `README.txt`. When the
 run ends, `arcade_outputs/final_particles.csv` holds the last generation's
-particles with their random-forest weights and `final_summary.png` their weighted
-histograms. The sampler omits the proposal-density correction, so the weights
+particles with their random-forest weights, `final_candidates.csv` one
+representative particle per particle-density maximum, and `final_summary.png`
+weighted histograms. The sampler omits the proposal-density correction, so the weights
 are not calibrated posterior probabilities. The targets in the screenshots are
 illustrative.
 

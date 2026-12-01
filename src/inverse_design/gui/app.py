@@ -84,7 +84,8 @@ CUSTOM_HELP = (
 CLUSTER_NOTE = (
     "The GUI only writes the run directory; run.sh is the DED driver and runs every "
     "generation (write inputs, run ARCADE, compute metrics, weight, perturb) until "
-    "final_particles.csv and final_summary.png exist. Re-running it resumes. On a Slurm "
+    "final_particles.csv, final_candidates.csv and final_summary.png exist. Re-running it "
+    "resumes. On a Slurm "
     "cluster, copy the folder there (rsync), then: source env.sh && bash run.sh --dry-run; "
     "then either sbatch slurm_run.sh (one job), or per generation bash run.sh --prepare-only "
     "and sbatch the slurm_array.sh line it prints. README.txt in the folder lists the steps."
