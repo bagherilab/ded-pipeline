@@ -46,12 +46,12 @@ same `pip install` takes hours on `/gscratch`, in a compute job about 2 minutes.
 ```bash
 ssh <user>@klone.hyak.uw.edu
 mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user>
-git clone https://github.com/bagherilab/inverse-design.git
+git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
 module load conda coenv/jdk/17.0.8
 conda create -y -p $PWD/ded_env python=3.11
 conda activate $PWD/ded_env
-pip install -e ./inverse-design
+pip install -e ./ded-pipeline
 python -c "import inverse_design" && java -version
 exit                                 # leave the compute job
 ```

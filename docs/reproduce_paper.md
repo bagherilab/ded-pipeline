@@ -15,7 +15,7 @@ workspace folder next to a clone of this repository:
 
 ```bash
 mkdir ded_workspace && cd ded_workspace
-git clone https://github.com/bagherilab/inverse-design inverse_design
+git clone https://github.com/bagherilab/ded-pipeline inverse_design
 (cd inverse_design && poetry install)
 
 base=https://zenodo.org/records/23031991/files
