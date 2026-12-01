@@ -167,6 +167,35 @@ class RunPaths:
 
 
 @dataclass
+class ClusterSettings:
+    """Slurm settings written into the exported env.sh, slurm_run.sh and slurm_array.sh.
+
+    Empty ``account``/``partition`` leave those #SBATCH lines commented out; an empty
+    ``env_setup`` leaves an example in env.sh to edit on the cluster. ``job_time`` limits
+    slurm_run.sh (the whole calibration in one job), ``task_time`` one array task (one
+    ARCADE simulation). Times use Slurm's format (``D-HH:MM:SS``), memory e.g. ``4G``.
+    """
+
+    account: str = ""
+    partition: str = ""
+    env_setup: str = ""  # shell lines that load Java and activate the Python environment
+    job_time: str = "1-00:00:00"
+    task_time: str = "04:00:00"
+    mem_per_cpu: str = "4G"
+
+    def problems(self) -> list[str]:
+        out: list[str] = []
+        for name in ("account", "partition", "job_time", "task_time", "mem_per_cpu"):
+            value = getattr(self, name)
+            if any(ch.isspace() for ch in value) or "#" in value:
+                out.append(f"Cluster {name.replace('_', ' ')} must be one word: {value!r}.")
+        for name in ("job_time", "task_time", "mem_per_cpu"):
+            if not getattr(self, name):
+                out.append(f"Cluster {name.replace('_', ' ')} must not be empty.")
+        return out
+
+
+@dataclass
 class RunSpec:
     template_path: str  # usually TEMPLATE_FILENAME, a copy inside the run dir
     jar_path: str
@@ -176,6 +205,7 @@ class RunSpec:
     hyperparameters: Hyperparameters = field(default_factory=Hyperparameters)
     paths: RunPaths = field(default_factory=RunPaths)
     custom_metrics_file: Optional[str] = None  # usually CUSTOM_METRICS_FILENAME
+    cluster: ClusterSettings = field(default_factory=ClusterSettings)
     model: Literal["arcade"] = "arcade"
     version: int = SPEC_VERSION
     # Directory holding run_spec.json; set by load_spec, not serialized.
@@ -216,6 +246,7 @@ class RunSpec:
             problems.append("Number of generations must be at least 1.")
         if not 0 < hp.subsample_ratio <= 1:
             problems.append("Subsample ratio must be in (0, 1].")
+        problems += self.cluster.problems()
         return problems
 
     def to_dict(self) -> dict:
@@ -237,6 +268,7 @@ class RunSpec:
             hyperparameters=Hyperparameters(**d.get("hyperparameters", {})),
             paths=RunPaths(**d.get("paths", {})),
             custom_metrics_file=d.get("custom_metrics_file"),
+            cluster=ClusterSettings(**d.get("cluster", {})),
             model=d.get("model", "arcade"),
             version=d.get("version", SPEC_VERSION),
             base_dir=base_dir,

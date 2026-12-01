@@ -172,6 +172,109 @@ def test_full_run_layout_and_prior_box(tmp_path, fake, capsys):
     printed = capsys.readouterr().out
     assert "final_particles.csv" in printed and "growth" in printed
     assert "posterior" not in printed.lower()
+    summary = out_root / gui_run.FINAL_SUMMARY_PNG
+    assert summary.is_file() and summary.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert "summary figure" in printed
+
+
+def test_summary_figure_error_only_warns(tmp_path, fake, monkeypatch, caplog):
+    from inverse_design.gui import summary_plot
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("no display")
+
+    monkeypatch.setattr(summary_plot, "write_summary_figure", boom)
+    spec_path = make_spec(tmp_path / "run", n_generations=1)
+    final = gui_run.run(load_spec(spec_path))
+    assert final.is_file()
+    assert not (final.parent / gui_run.FINAL_SUMMARY_PNG).exists()
+    assert "no display" in caplog.text
+
+
+def test_summary_figure_handles_missing_and_nan_metrics(tmp_path):
+    from inverse_design.gui.summary_plot import write_summary_figure
+
+    spec = load_spec(make_spec(tmp_path / "run"))
+    particles = pd.DataFrame(
+        {
+            "generation": [3, 3, 3],
+            "CELL_VOLUME_MU": [1500.0, 2000.0, 2500.0],
+            "ACCURACY": [0.3, 0.5, np.nan],
+            "weight": [0.2, 0.0, 0.8],
+            "growth": [np.nan, np.nan, np.nan],  # every value invalid; spread_std absent
+        }
+    )
+    out = write_summary_figure(spec, particles, tmp_path / "fig" / "s.png")
+    assert out.is_file() and out.stat().st_size > 0
+
+
+def test_prepare_only_prints_slurm_array_command(tmp_path, fake, capsys, monkeypatch):
+    from inverse_design.gui import export
+
+    monkeypatch.setattr(export, "slurm_max_array_size", lambda: None)
+    run_dir = tmp_path / "run"
+    spec_path = make_spec(run_dir, n_particles=20, n_generations=1)
+    gui_run.run(load_spec(spec_path), prepare_only=True)
+    out = capsys.readouterr().out
+    script = (run_dir / "slurm_array.sh").resolve()
+    assert f"sbatch --array=1-20 --chdir={run_dir.resolve()} {script} 0" in out
+
+    # Only the simulations still missing are listed after a partial array.
+    fake.simulate(
+        run_dir / "arcade_inputs" / "iter_0" / "inputs",
+        run_dir / "arcade_outputs" / "iter_0",
+        "jar",
+        range(1, 6),
+        1,
+    )
+    gui_run.run(load_spec(spec_path), prepare_only=True)
+    assert "--array=6-20 " in capsys.readouterr().out
+
+    # On a cluster whose MaxArraySize is 10, task ids stay in 0-9: indices 10-19 run as
+    # ids 0-9 with offset 10, index 20 as id 0 with offset 20.
+    monkeypatch.setattr(export, "slurm_max_array_size", lambda: 10)
+    gui_run.run(load_spec(spec_path), prepare_only=True)
+    out = capsys.readouterr().out
+    assert "MaxArraySize = 10" in out
+    assert f"--array=6-9 --chdir={run_dir.resolve()} {script} 0\n" in out
+    assert f"--array=0-9 --chdir={run_dir.resolve()} {script} 0 10\n" in out
+    assert f"--array=0 --chdir={run_dir.resolve()} {script} 0 20\n" in out
+
+
+def test_run_one_runs_skips_and_reruns_partial(tmp_path, fake, monkeypatch):
+    from inverse_design.examples import run_simulations
+    from inverse_design.gui import run_one
+
+    def single(input_file, output_base_dir, jar_path):
+        index = int(Path(input_file).stem.split("_")[1])
+        fake.simulate(Path(input_file).parent, output_base_dir, jar_path, [index], 1)
+        return True
+
+    monkeypatch.setattr(run_simulations, "run_single_simulation", single)
+    monkeypatch.setattr(run_one, "find_java", lambda: "/usr/bin/java")
+    run_dir = tmp_path / "run"
+    spec_path = make_spec(run_dir, n_generations=1)
+    with pytest.raises(FileNotFoundError, match="prepare-only"):
+        run_one.run_one(spec_path, 0, 1)
+    gui_run.run(load_spec(spec_path), prepare_only=True)
+
+    assert run_one.main([str(run_dir), "--generation", "0", "--index", "4"]) == 0
+    assert fake.simulated == [("iter_0", 4)]
+    assert run_one.run_one(spec_path, 0, 4) == "skipped"
+    partial = run_dir / "arcade_outputs" / "iter_0" / "inputs" / "input_7"
+    partial.mkdir(parents=True)
+    (partial / "stale.txt").write_text("x")
+    assert run_one.run_one(spec_path, 0, 7) == "done"
+    assert not (partial / "stale.txt").exists()
+
+    # run.sh then simulates only the other 14 and finishes the generation.
+    final = gui_run.run(load_spec(spec_path))
+    assert final.is_file() and len(fake.simulated) == 16
+
+
+def test_dry_run_report(tmp_path, fake):
+    ok, text = gui_run.dry_run_report(load_spec(make_spec(tmp_path / "run")))
+    assert ok and "CELL_VOLUME_MU" in text and text.endswith("OK: the setup is runnable.")
 
 
 def test_resume_skips_finished_work_and_is_reproducible(tmp_path, fake):
@@ -311,3 +414,64 @@ def test_metric_setup_error_stops_the_run(tmp_path, fake, monkeypatch):
     monkeypatch.setattr(metrics_plugin, "compute_particle_metrics", broken)
     assert gui_run.main([str(spec_path)]) == 1
     assert not (tmp_path / "run" / "arcade_outputs" / "iter_0" / "final_metrics.csv").exists()
+
+
+def _status(run_dir: Path) -> dict:
+    text = (run_dir / "arcade_outputs" / "run_status.txt").read_text()
+    return dict(line.split(": ", 1) for line in text.splitlines())
+
+
+def test_run_status_records_finished_waiting_and_failed(tmp_path, fake, monkeypatch):
+    run_dir = tmp_path / "run"
+    spec_path = make_spec(run_dir, n_generations=1)
+
+    gui_run.run(load_spec(spec_path), prepare_only=True)
+    status = _status(run_dir)
+    assert status["state"] == "waiting"
+    assert "iter_0: inputs prepared, 16 simulations pending" in status["detail"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", status["updated"])
+
+    gui_run.run(load_spec(spec_path))
+    status = _status(run_dir)
+    assert status["state"] == "finished"
+    assert "final_particles.csv" in status["detail"]
+
+    spec = load_spec(spec_path)
+    spec.parameters[0].max = 4000.0
+    with pytest.raises(core.SpecError):
+        gui_run.run(spec)
+    status = _status(run_dir)
+    assert status["state"] == "failed"
+    assert "cannot be run" in status["detail"] and "\n" not in status["detail"]
+
+
+def test_run_status_records_runtime_failure(tmp_path, fake, monkeypatch):
+    run_dir = tmp_path / "run"
+    spec_path = make_spec(run_dir, n_generations=1)
+    monkeypatch.setattr(metrics_plugin, "compute_particle_metrics", lambda *a, **k: {})
+    with pytest.raises(RuntimeError):
+        gui_run.run(load_spec(spec_path))
+    status = _status(run_dir)
+    assert status["state"] == "failed"
+    assert status["detail"].startswith("RuntimeError: iter_0: none of the 16 simulations")
+
+
+def test_sigterm_records_stopped_and_main_exits_143(tmp_path, fake, monkeypatch, capsys):
+    import signal
+
+    run_dir = tmp_path / "run"
+    spec_path = make_spec(run_dir, n_generations=1)
+    previous = signal.getsignal(signal.SIGTERM)
+
+    def killed(*args, **kwargs):
+        signal.raise_signal(signal.SIGTERM)
+
+    monkeypatch.setattr(core, "simulate_particles", killed)
+    try:
+        assert gui_run.main([str(spec_path)]) == 143
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    assert "re-run the same command to resume" in capsys.readouterr().err
+    status = _status(run_dir)
+    assert status["state"] == "stopped"
+    assert "SIGTERM" in status["detail"]

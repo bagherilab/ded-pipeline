@@ -15,6 +15,7 @@ omits the proposal-density correction, so the weights are not calibrated probabi
 from __future__ import annotations
 
 import concurrent.futures
+import datetime
 import functools
 import logging
 import os
@@ -73,10 +74,11 @@ class SpecError(ValueError):
 class PrepareOnlyStop(Exception):
     """Raised to stop ``fit`` once a generation's inputs are on disk (``--prepare-only``)."""
 
-    def __init__(self, generation: int, input_dir: Path, pending: int):
+    def __init__(self, generation: int, input_dir: Path, pending: int, missing: Sequence[int] = ()):
         self.generation = generation
         self.input_dir = input_dir
         self.pending = pending
+        self.missing = list(missing)  # input numbers still to simulate
         super().__init__(f"iter_{generation}: {pending} simulations pending")
 
 
@@ -145,6 +147,10 @@ class GuiRunLayout:
     @property
     def spec_snapshot(self) -> Path:
         return self.output_root / SPEC_SNAPSHOT_JSON
+
+    @property
+    def run_status(self) -> Path:
+        return self.output_root / RUN_STATUS_TXT
 
 
 # --------------------------------------------------------------------------------------
@@ -238,6 +244,30 @@ def constrained_sobol(
         f"Only {len(valid)} of {len(values)} Sobol points keep MIN <= MAX for the UNIFORM "
         "parameters; widen or separate their ranges."
     )
+
+
+RUN_STATUS_TXT = "run_status.txt"
+RUN_STATES = ("running", "waiting", "finished", "stopped", "failed")
+
+
+def write_status(layout: GuiRunLayout, state: str, detail: str) -> None:
+    """Overwrite ``run_status.txt``: what run.sh is doing now, or how it last ended.
+
+    Written only by run.sh (never by the array tasks), atomically, as three lines::
+
+        state: running|waiting|finished|stopped|failed
+        detail: <one line>
+        updated: <local time, ISO 8601>
+    """
+    if state not in RUN_STATES:
+        raise ValueError(f"unknown run state {state!r}")
+    path = layout.run_status
+    path.parent.mkdir(parents=True, exist_ok=True)
+    now = datetime.datetime.now().isoformat(timespec="seconds")
+    detail = " ".join(str(detail).split())
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(f"state: {state}\ndetail: {detail}\nupdated: {now}\n")
+    os.replace(tmp, path)
 
 
 def write_csv_atomic(df: pd.DataFrame, path: Path) -> None:
@@ -630,13 +660,19 @@ class GuiABCSMCRF(ABCSMCRF):
             logger.info("iter_%d: all %d simulations already exist", g, self.n_samples)
             return
         if self.prepare_only:
-            raise PrepareOnlyStop(g, self.layout.iter_in(g), len(missing))
+            raise PrepareOnlyStop(g, self.layout.iter_in(g), len(missing), missing)
         logger.info(
             "iter_%d: running %d of %d ARCADE simulations with %d workers",
             g,
             len(missing),
             self.n_samples,
             self.n_cpu,
+        )
+        write_status(
+            self.layout,
+            "running",
+            f"iter_{g}: running {len(missing)} of {self.n_samples} ARCADE simulations "
+            f"({self.n_cpu} at a time)",
         )
         simulate_particles(
             Path(input_dir) / "inputs", Path(output_dir), Path(jar_path), missing, self.n_cpu
@@ -664,6 +700,7 @@ class GuiABCSMCRF(ABCSMCRF):
 
     def _write_generation_tables(self, g: int) -> None:
         n = self.n_samples
+        write_status(self.layout, "running", f"iter_{g}: computing metrics of {n} particles")
         names = [f"input_{i}" for i in range(1, n + 1)]
         log = pd.read_csv(self.layout.parameter_log(g))
         metrics = compute_metrics_table(

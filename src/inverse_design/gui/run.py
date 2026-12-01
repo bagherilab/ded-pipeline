@@ -23,6 +23,9 @@ Layout (paths from the spec, relative to the run directory)::
     <output_dir>/param_columns.json                label -> template key
     <output_dir>/targets.json                      metric -> target
     <output_dir>/final_particles.csv               last generation: labels, weight, metrics
+    <output_dir>/final_summary.png                 weighted parameter / metric histograms
+    <output_dir>/run_status.txt                    state: running, waiting (prepare-only),
+                                                   finished, stopped or failed
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import argparse
 import json
 import logging
 import math
+import signal
 import sys
 from pathlib import Path
 from typing import Optional, Sequence
@@ -40,13 +44,54 @@ import pandas as pd
 
 from inverse_design.gui import _runner_core as core
 from inverse_design.gui import constraints as constraints_mod
-from inverse_design.gui._runner_core import GuiRunLayout, PrepareOnlyStop, SpecError
+from inverse_design.gui._runner_core import (
+    GuiRunLayout,
+    PrepareOnlyStop,
+    SpecError,
+    write_status,
+)
 from inverse_design.gui.spec import SPEC_FILENAME, RunSpec, load_spec
 
 logger = logging.getLogger("inverse_design.gui.run")
 
+FINAL_SUMMARY_PNG = "final_summary.png"
+
 # Snapshot sections that may change between resumed invocations.
 _RESUMABLE_HYPERPARAMETERS = ("n_cpu", "n_generations")
+
+
+class Terminated(BaseException):
+    """SIGTERM arrived (Slurm time limit or scancel); raised so the status gets written."""
+
+
+# The run directory of the run in progress, so the SIGTERM handler can record the stop
+# at once: Slurm sends SIGKILL shortly after SIGTERM, before running ARCADE threads end.
+_ACTIVE_LAYOUT: Optional[GuiRunLayout] = None
+_TERMINATED_DETAIL = "terminated by SIGTERM (Slurm time limit or scancel); run it again to resume"
+
+
+def _raise_terminated(signum, frame) -> None:  # noqa: ARG001 - signal handler signature
+    if _ACTIVE_LAYOUT is not None:
+        write_status(_ACTIVE_LAYOUT, "stopped", _TERMINATED_DETAIL)
+    raise Terminated()
+
+
+def _status_on_exit(layout: GuiRunLayout, exc: BaseException) -> None:
+    try:
+        _write_exit_status(layout, exc)
+    except OSError as err:  # never hide the original error behind a status-file error
+        logger.warning("Could not write %s: %s", layout.run_status, err)
+
+
+def _write_exit_status(layout: GuiRunLayout, exc: BaseException) -> None:
+    if isinstance(exc, Terminated):
+        write_status(layout, "stopped", _TERMINATED_DETAIL)
+    elif isinstance(exc, KeyboardInterrupt):
+        write_status(layout, "stopped", "interrupted; run it again to resume")
+    elif isinstance(exc, SpecError):
+        write_status(layout, "failed", "the run spec cannot be run: " + "; ".join(exc.problems))
+    else:
+        write_status(layout, "failed", f"{type(exc).__name__}: {exc}")
 
 
 # --------------------------------------------------------------------------------------
@@ -273,13 +318,27 @@ def run(spec: RunSpec, *, prepare_only: bool = False, n_cpu: Optional[int] = Non
     Returns ``final_particles.csv``; with ``prepare_only`` returns the input directory of
     the generation whose inputs were just prepared (or ``final_particles.csv`` when every
     generation is already finished). Raises :class:`SpecError` for an unusable spec.
+    Every outcome is recorded in ``<output_dir>/run_status.txt``.
     """
+    global _ACTIVE_LAYOUT
+    layout = GuiRunLayout.from_spec(spec)
+    _ACTIVE_LAYOUT = layout
+    try:
+        return _run(spec, layout, prepare_only=prepare_only, n_cpu=n_cpu)
+    except BaseException as exc:
+        _status_on_exit(layout, exc)
+        raise
+    finally:
+        _ACTIVE_LAYOUT = None
+
+
+def _run(spec: RunSpec, layout: GuiRunLayout, *, prepare_only: bool, n_cpu: Optional[int]) -> Path:
     problems = check_spec(spec, need_java=not prepare_only)
     if problems:
         raise SpecError(problems)
-    layout = GuiRunLayout.from_spec(spec)
     _check_resume_compatible(spec, layout)
     _write_run_metadata(spec, layout)
+    write_status(layout, "running", "starting" + (" (--prepare-only)" if prepare_only else ""))
 
     from inverse_design.rf import arcade_example  # noqa: F401  (seeds np.random on import)
     from inverse_design.utils import create_input_files as cif
@@ -308,6 +367,25 @@ def run(spec: RunSpec, *, prepare_only: bool = False, n_cpu: Optional[int] = Non
             f"  Run them (outputs go to {layout.iter_out(stop.generation) / 'inputs'}), "
             "then re-run this command."
         )
+        if stop.missing and spec.base_dir is not None:
+            from inverse_design.gui.export import slurm_array_commands, slurm_max_array_size
+
+            limit = slurm_max_array_size()
+            lines = slurm_array_commands(spec.base_dir, stop.generation, stop.missing, limit)
+            note = (
+                f" (cluster MaxArraySize = {limit})"
+                if limit is not None
+                else " (scontrol not found, so the cluster's MaxArraySize was not checked)"
+            )
+            print("  With Slurm (one array task per simulation)" + note + ":")
+            for line in lines:
+                print(f"    {line}")
+        write_status(
+            layout,
+            "waiting",
+            f"iter_{stop.generation}: inputs prepared, {stop.pending} simulations pending; "
+            "run them (slurm_array.sh), then run.sh --prepare-only again",
+        )
         return stop.input_dir
     finally:
         cif.set_particle_count(previous_override)
@@ -315,8 +393,30 @@ def run(spec: RunSpec, *, prepare_only: bool = False, n_cpu: Optional[int] = Non
     path = write_final_particles(model, spec, layout)
     if prepare_only:
         print("All generations are already finished; nothing to prepare.")
-    print(format_summary(spec, layout, pd.read_csv(path)))
+    particles = pd.read_csv(path)
+    print(format_summary(spec, layout, particles))
+    write_summary(spec, layout, particles)
+    write_status(
+        layout,
+        "finished",
+        f"generation {int(particles['generation'].iloc[0]) if len(particles) else '?'}: "
+        f"{path.name} and {FINAL_SUMMARY_PNG} written",
+    )
     return path
+
+
+def write_summary(spec: RunSpec, layout: GuiRunLayout, particles: pd.DataFrame) -> Optional[Path]:
+    """Write ``final_summary.png`` next to final_particles.csv; a plotting error only warns."""
+    from inverse_design.gui.summary_plot import write_summary_figure
+
+    target = layout.output_root / FINAL_SUMMARY_PNG
+    try:
+        out = write_summary_figure(spec, particles, target)
+    except Exception as exc:  # the CSV is the result; the figure is a convenience
+        logger.warning("Could not write %s: %s", target, exc)
+        return None
+    print(f"  summary figure: {out}")
+    return out
 
 
 # --------------------------------------------------------------------------------------
@@ -344,6 +444,15 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def dry_run_report(spec: RunSpec) -> tuple[bool, str]:
+    """``(runnable, text)``: the plan of ``spec`` plus any problems (as ``--dry-run`` prints)."""
+    text = format_plan(spec)
+    problems = check_spec(spec, need_java=True)
+    if problems:
+        return False, text + "\n\nProblems:\n" + "\n".join(f"  - {p}" for p in problems)
+    return True, text + "\n\nOK: the setup is runnable."
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parser().parse_args(argv)
     logging.basicConfig(
@@ -366,16 +475,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         spec.hyperparameters.n_cpu = args.n_cpu
 
     if args.dry_run:
-        print(format_plan(spec))
-        problems = check_spec(spec, need_java=True)
-        if problems:
-            print("\nProblems:\n" + "\n".join(f"  - {p}" for p in problems), file=sys.stderr)
-            return 2
-        print("\nOK: the setup is runnable.")
-        return 0
+        ok, text = dry_run_report(spec)
+        print(text, file=sys.stdout if ok else sys.stderr)
+        return 0 if ok else 2
 
+    signal.signal(signal.SIGTERM, _raise_terminated)
     try:
         run(spec, prepare_only=args.prepare_only)
+    except Terminated:
+        print(
+            "Terminated (time limit or scancel); re-run the same command to resume.",
+            file=sys.stderr,
+        )
+        return 143
     except SpecError as exc:
         print(f"error: the run spec cannot be run:\n{exc}", file=sys.stderr)
         return 2
