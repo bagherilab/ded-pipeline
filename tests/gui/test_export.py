@@ -114,7 +114,7 @@ def test_run_script_and_readme(tmp_path, template_writer):
     export.export_run(_spec(), run_dir, SAMPLE)
     script = run_dir / "run.sh"
     assert os.access(script, os.X_OK)
-    assert "python -m inverse_design.gui.run" in script.read_text()
+    assert "\nexec python -m inverse_design.gui.run " in script.read_text()
     readme = (run_dir / "README.txt").read_text()
     assert export.run_command(run_dir.resolve()) in readme
     assert "random-forest weights" in readme
@@ -321,6 +321,8 @@ def test_cluster_settings_fill_the_slurm_files(tmp_path, template_writer):
         assert "#SBATCH --mem-per-cpu=8G\n" in text and "source ./env.sh" in text
     assert "#SBATCH --time=2-00:00:00\n" in run_text and "--cpus-per-task=8\n" in run_text
     assert "#SBATCH --time=01:00:00\n" in array_text
+    # Slurm sends SIGTERM to the batch script only: each layer execs, so it reaches Python.
+    assert "\nexec bash ./run.sh " in run_text
     env_text = (run_dir / export.ENV_FILENAME).read_text()
     assert env_text.endswith("module load coenv/jdk/17.0.8\nsource /g/ded_env/bin/activate\n")
     assert load_spec(run_dir / SPEC_FILENAME).cluster == cluster

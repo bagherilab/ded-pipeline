@@ -158,7 +158,8 @@ def _run_script() -> str:
         f"# (on a cluster: source {ENV_FILENAME}).\n"
         "set -euo pipefail\n"
         'HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
-        'python -m inverse_design.gui.run "$HERE/run_spec.json" "$@"\n'
+        "# exec: Python replaces this shell, so a SIGTERM sent to it reaches the runner.\n"
+        'exec python -m inverse_design.gui.run "$HERE/run_spec.json" "$@"\n'
     )
 
 
@@ -219,7 +220,9 @@ def _slurm_run_script(spec: RunSpec) -> str:
         "#SBATCH --output=slurm_logs/%x_%j.out\n"
         + _sbatch_site_lines(cluster)
         + _ENV_CHECK
-        + f'bash ./{RUN_SCRIPT_FILENAME} --n-cpu "${{SLURM_CPUS_PER_TASK:-{n_cpu}}}"\n'
+        + "# exec: at a time limit or scancel Slurm sends SIGTERM to this script's process\n"
+        + "# only, so the runner must replace it to record the stop in run_status.txt.\n"
+        + f'exec bash ./{RUN_SCRIPT_FILENAME} --n-cpu "${{SLURM_CPUS_PER_TASK:-{n_cpu}}}"\n'
     )
 
 

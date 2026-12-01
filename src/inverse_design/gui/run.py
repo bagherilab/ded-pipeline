@@ -34,6 +34,8 @@ import argparse
 import json
 import logging
 import math
+import multiprocessing
+import os
 import signal
 import sys
 from pathlib import Path
@@ -70,9 +72,22 @@ _ACTIVE_LAYOUT: Optional[GuiRunLayout] = None
 _TERMINATED_DETAIL = "terminated by SIGTERM (Slurm time limit or scancel); run it again to resume"
 
 
+# Pool workers forked from the runner inherit its SIGTERM handler; only the runner itself
+# records the stop and passes the signal on.
+_MAIN_PID: Optional[int] = None
+
+
 def _raise_terminated(signum, frame) -> None:  # noqa: ARG001 - signal handler signature
-    if _ACTIVE_LAYOUT is not None:
-        write_status(_ACTIVE_LAYOUT, "stopped", _TERMINATED_DETAIL)
+    if os.getpid() == _MAIN_PID:
+        if _ACTIVE_LAYOUT is not None:
+            write_status(_ACTIVE_LAYOUT, "stopped", _TERMINATED_DETAIL)
+        # Slurm signals only the job's top process: stop the pool workers too (each
+        # kills its running ARCADE), so the runner exits before Slurm's SIGKILL.
+        for child in multiprocessing.active_children():
+            try:
+                os.kill(child.pid, signal.SIGTERM)
+            except OSError:
+                pass
     raise Terminated()
 
 
@@ -479,6 +494,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(text, file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 2
 
+    global _MAIN_PID
+    _MAIN_PID = os.getpid()
     signal.signal(signal.SIGTERM, _raise_terminated)
     try:
         run(spec, prepare_only=args.prepare_only)

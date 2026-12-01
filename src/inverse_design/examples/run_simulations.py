@@ -6,6 +6,23 @@ from tqdm import tqdm
 import sys
 import os
 import multiprocessing as mp
+import signal
+
+
+# Set in a pool worker once it got SIGTERM: the simulations already queued to it then
+# end at once instead of starting ARCADE.
+_TERMINATED = False
+
+
+def _exit_on_sigterm(signum, frame):  # noqa: ARG001 - signal handler signature
+    global _TERMINATED
+    _TERMINATED = True
+    # Raised inside subprocess.run, which then kills the running ARCADE.
+    raise SystemExit(128 + signum)
+
+
+def _init_worker() -> None:
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
 
 
 def run_single_simulation(input_file: Path, output_base_dir: Path, jar_path: str) -> bool:
@@ -19,6 +36,8 @@ def run_single_simulation(input_file: Path, output_base_dir: Path, jar_path: str
     Returns:
         bool: True if simulation completed successfully
     """
+    if _TERMINATED:
+        raise SystemExit(128 + signal.SIGTERM)
     output_dir = f"{output_base_dir}/inputs/{input_file.stem}"
     if not os.path.exists(output_dir):
         os.makedirs(output_dir)
@@ -113,24 +132,31 @@ def run_simulations(
     successful = 0
     failed = 0
 
-    with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
+    with concurrent.futures.ProcessPoolExecutor(
+        max_workers=max_workers, initializer=_init_worker
+    ) as executor:
         future_to_file = {
             executor.submit(run_single_simulation, input_file, output_dir, jar_path): input_file
             for input_file in input_files
         }
 
-        with tqdm(total=len(input_files), desc="Running simulations") as pbar:
-            for future in concurrent.futures.as_completed(future_to_file):
-                input_file = future_to_file[future]
-                try:
-                    if future.result():
-                        successful += 1
-                    else:
+        try:
+            with tqdm(total=len(input_files), desc="Running simulations") as pbar:
+                for future in concurrent.futures.as_completed(future_to_file):
+                    input_file = future_to_file[future]
+                    try:
+                        if future.result():
+                            successful += 1
+                        else:
+                            failed += 1
+                    except Exception as e:
+                        logging.error(f"Simulation failed for {input_file.name}: {str(e)}")
                         failed += 1
-                except Exception as e:
-                    logging.error(f"Simulation failed for {input_file.name}: {str(e)}")
-                    failed += 1
-                pbar.update(1)
+                    pbar.update(1)
+        except BaseException:
+            # Interrupted (SIGTERM, Ctrl-C): start no more simulations.
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
 
     logging.info(f"Completed simulations: {successful} successful, {failed} failed")
 

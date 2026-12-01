@@ -394,7 +394,11 @@ def compute_metrics_table(
     jobs = [(Path(f), Path(x), builtin, custom_file, custom) for f, x in zip(folders, input_xmls)]
     if n_cpu > 1 and len(jobs) > 1:
         with concurrent.futures.ProcessPoolExecutor(max_workers=min(n_cpu, len(jobs))) as pool:
-            rows = list(pool.map(_metrics_for_folder, jobs))
+            try:
+                rows = list(pool.map(_metrics_for_folder, jobs))
+            except BaseException:  # interrupted (SIGTERM, Ctrl-C): skip the rest
+                pool.shutdown(wait=False, cancel_futures=True)
+                raise
     else:
         rows = [_metrics_for_folder(job) for job in jobs]
     df = pd.DataFrame(rows, index=range(len(jobs)), dtype=float)
