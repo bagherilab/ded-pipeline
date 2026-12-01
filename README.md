@@ -41,6 +41,7 @@ Python package keeps the name `inverse_design`.
 
 ## Contents
 
+- [Workflow at a glance](#workflow-at-a-glance)
 - [Installation](#installation)
 - [Example: set up an ARCADE calibration in the GUI](#example-set-up-an-arcade-calibration-in-the-gui)
 - [Run on a Slurm cluster](#run-on-a-slurm-cluster)
@@ -49,6 +50,38 @@ Python package keeps the name `inverse_design`.
 - [Repository layout](#repository-layout)
 - [Citation](#citation)
 - [License](#license)
+
+## Workflow at a glance
+
+Calibrating ARCADE with the GUI takes eight steps: steps 1–4 on your computer,
+steps 5–8 on a Slurm cluster.
+
+1. **Install** the package on your computer and download the ARCADE JAR
+   ([Installation](#installation)).
+2. **Choose an ARCADE XML template**, the model setup every simulation starts
+   from; `src/inverse_design/sample_inputs/` holds the paper's templates.
+3. **Set up the calibration in the GUI** (`poetry run python -m inverse_design.gui`):
+   pick the template and the JAR, tick the parameters to perturb and set their
+   prior ranges, choose the target metrics and their target values, and set the
+   number of particles and generations
+   ([Example](#example-set-up-an-arcade-calibration-in-the-gui)).
+4. **Export the run directory** from the GUI: one folder with the run
+   specification, the template, a copy of the JAR and the Slurm scripts.
+5. **Install the package on the cluster** (once per cluster;
+   [Run on a Slurm cluster](#run-on-a-slurm-cluster)).
+6. **Copy the run directory to the cluster** with `rsync` and check it there:
+   `source env.sh && bash run.sh --dry-run`.
+7. **Submit the run**: `sbatch slurm_run.sh` runs every generation in one job
+   (simulate with ARCADE, compute the metrics, weight the particles with random
+   forests, sample the next generation). Mode B spreads each generation over a
+   Slurm array instead.
+8. **Collect the results**: when `arcade_outputs/run_status.txt` says
+   `finished`, copy back `final_particles.csv` (the last generation's parameter
+   sets, each with its random-forest weight and target metrics) and
+   `final_summary.png` (weighted histograms of every perturbed parameter and
+   target metric).
+
+The result is a weighted set of parameter sets, not a single best-fit value.
 
 ## Installation
 
