@@ -6,8 +6,8 @@
 <p align="center">
   <a href="https://journals.plos.org/ploscompbiol/article?id=10.1371/journal.pcbi.1014995"><img src="https://img.shields.io/badge/Paper-PLOS%20Comput%20Biol-2F5597.svg" alt="Paper"></a>
   <a href="https://doi.org/10.5281/zenodo.19963225"><img src="https://zenodo.org/badge/DOI/10.5281/zenodo.19963225.svg" alt="Data DOI"></a>
-  <a href="https://github.com/bagherilab/inverse-design/actions/workflows/ci.yml"><img src="https://github.com/bagherilab/inverse-design/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://codecov.io/gh/bagherilab/inverse-design"><img src="https://codecov.io/gh/bagherilab/inverse-design/graph/badge.svg" alt="Coverage"></a>
+  <a href="https://github.com/bagherilab/ded-pipeline/actions/workflows/ci.yml"><img src="https://github.com/bagherilab/ded-pipeline/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://codecov.io/gh/bagherilab/ded-pipeline"><img src="https://codecov.io/gh/bagherilab/ded-pipeline/graph/badge.svg" alt="Coverage"></a>
   <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11%2B-blue.svg" alt="Python 3.11+"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green.svg" alt="MIT license"></a>
 </p>
@@ -25,7 +25,9 @@ dependence among the fitted regions, and parameter-space reduction removes
 redundant parameters without degrading the fit. This repository holds the
 pipeline, a desktop GUI that sets up calibrations of the
 [ARCADE](https://github.com/bagherilab/ARCADE) tumor ABM for a Slurm cluster,
-and the scripts behind the paper's figures.
+and the scripts behind the paper's figures. The paper cites this repository by
+its former name, `bagherilab/inverse-design`; that URL redirects here. The
+Python package keeps the name `inverse_design`.
 
 <p align="center">
   <img src="docs/img/ded_pipeline_fig1.png" alt="DED pipeline: generate parameters and simulate, build a distributed random forest and update weights, reduce the parameter space" width="85%">
@@ -54,8 +56,8 @@ Python 3.11 or newer and [Poetry](https://python-poetry.org/); Java 17 or newer 
 run ARCADE.
 
 ```bash
-git clone https://github.com/bagherilab/inverse-design.git
-cd inverse-design
+git clone https://github.com/bagherilab/ded-pipeline.git
+cd ded-pipeline
 poetry install            # includes the GUI (PySide6)
 poetry run pytest -q      # optional check
 ```
@@ -127,11 +129,11 @@ Hyak:
 
 ```bash
 # once: clone and install the package inside a short compute job
-mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user> && git clone https://github.com/bagherilab/inverse-design.git
+mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user> && git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
 module load conda coenv/jdk/17.0.8
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
-pip install -e ./inverse-design && exit
+pip install -e ./ded-pipeline && exit
 
 # per calibration: copy from your computer (runs/ must already exist), then on the cluster
 rsync -av ~/runs/my_calibration/ <user>@klone.hyak.uw.edu:/gscratch/<group>/<user>/runs/my_calibration/
