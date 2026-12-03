@@ -33,7 +33,8 @@ TARGETS = [
     MetricSpec("colony_growth", "builtin", 28.4),
     MetricSpec("symmetry", "builtin", 0.9),
 ]
-ENV_SETUP = "module load conda coenv/jdk/17.0.8\nconda activate /gscratch/<group>/<user>/ded_env"
+# Illustrative Slurm account and login name (Hyak layout /gscratch/<group>/<user>/ded_env).
+ENV_SETUP = "module load conda coenv/jdk/17.0.8\nconda activate /gscratch/mylab/netid/ded_env"
 
 
 def main(out_dir: Path) -> None:
@@ -65,7 +66,7 @@ def main(out_dir: Path) -> None:
         w.generations_spin.setValue(5)
         w.cpu_spin.setValue(32)
         w.run_dir_edit.setText(str(demo / "my_calibration"))
-        w.account_edit.setText("<group>")
+        w.account_edit.setText("mylab")
         w.partition_edit.setText("compute")
         w.job_time_edit.setText("08:00:00")
         w.env_edit.setPlainText(ENV_SETUP)

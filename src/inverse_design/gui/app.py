@@ -7,7 +7,9 @@ GUI does not run the calibration: it exports a run directory that is run with
 
 from __future__ import annotations
 
+import getpass
 import math
+import re
 import sys
 import traceback
 import xml.etree.ElementTree as ET
@@ -111,6 +113,42 @@ ENV_PLACEHOLDER = (
     "e.g. (Hyak)\nmodule load conda coenv/jdk/17.0.8\n"
     "conda activate /gscratch/<group>/<user>/ded_env"
 )
+ENV_NOTE = (
+    "Prefilled for UW Hyak from Account and your login name: the environment created once "
+    "with the README's cluster setup. Edit it if your path or cluster differs."
+)
+
+
+def default_env_setup(account: str) -> str:
+    """env.sh lines for the README's Hyak setup: Java and /gscratch/<group>/<user>/ded_env.
+
+    ``<group>`` is the Slurm account and ``<user>`` the local login name, the usual Hyak
+    layout; an empty account leaves ``<group>`` for the user to replace.
+    """
+    group = account.strip() or "<group>"
+    try:
+        user = getpass.getuser()
+    except Exception:  # no login name available (e.g. some containers)
+        user = "<user>"
+    return f"module load conda coenv/jdk/17.0.8\nconda activate /gscratch/{group}/{user}/ded_env"
+
+
+def env_setup_warnings(env_setup: str) -> list[str]:
+    """Why an exported env.sh would not find Python (warnings, not export blockers)."""
+    text = env_setup.strip()
+    if not text:
+        return [
+            "Environment setup is empty: env.sh will not load Java or Python, so run.sh "
+            "fails on the cluster until you edit env.sh there."
+        ]
+    if re.search(r"<[A-Za-z_]+>", text):
+        return [
+            "Environment setup still has a placeholder such as <group> or <user>: replace it "
+            "with your path, or env.sh fails."
+        ]
+    return []
+
+
 DED_NOTE = (
     "These settings control the DED search, not a single simulation: each generation "
     "tries 'Particles per generation' parameter sets, and every particle runs the ARCADE "
@@ -1284,10 +1322,15 @@ class ArcadeSetupWindow(QMainWindow):
         self.job_time_edit = QLineEdit(defaults.job_time)
         self.task_time_edit = QLineEdit(defaults.task_time)
         self.mem_edit = QLineEdit(defaults.mem_per_cpu)
-        self.env_edit = QPlainTextEdit(defaults.env_setup)
+        # Prefilled with the README's Hyak setup; follows the Account field until edited.
+        self._auto_env = default_env_setup(defaults.account)
+        self.env_edit = QPlainTextEdit(defaults.env_setup or self._auto_env)
         self.env_edit.setPlaceholderText(ENV_PLACEHOLDER)
         self.env_edit.setFixedHeight(64)
         self.env_edit.setStyleSheet("QPlainTextEdit { font-family: Menlo, Consolas, monospace; }")
+        self.env_edit.setToolTip(ENV_NOTE)
+        self.env_edit.textChanged.connect(self.refresh_validation)
+        self.account_edit.textChanged.connect(self._follow_account)
         for label, widget in (
             ("Account", self.account_edit),
             ("Partition", self.partition_edit),
@@ -1301,6 +1344,13 @@ class ArcadeSetupWindow(QMainWindow):
                 widget.textChanged.connect(self.refresh_validation)
         return box
 
+    def _follow_account(self, account: str) -> None:
+        """Keep the prefilled env.sh path in step with Account until the user edits it."""
+        if self.env_edit.toPlainText().strip() != self._auto_env:
+            return
+        self._auto_env = default_env_setup(account)
+        self.env_edit.setPlainText(self._auto_env)
+
     def cluster_settings(self) -> ClusterSettings:
         return ClusterSettings(
             account=self.account_edit.text().strip(),
@@ -1312,6 +1362,7 @@ class ArcadeSetupWindow(QMainWindow):
         )
 
     def set_cluster_settings(self, cluster: ClusterSettings) -> None:
+        self._auto_env = ""  # a loaded run keeps its own env.sh lines
         self.account_edit.setText(cluster.account)
         self.partition_edit.setText(cluster.partition)
         self.env_edit.setPlainText(cluster.env_setup)
@@ -1421,6 +1472,7 @@ class ArcadeSetupWindow(QMainWindow):
         )
         problems += order_problems
         warnings += order_warnings + constraints.simulation_warnings(spec.simulation)
+        warnings += env_setup_warnings(spec.cluster.env_setup)
         return spec, problems, warnings
 
     def refresh_validation(self, *_args) -> None:

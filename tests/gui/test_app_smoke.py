@@ -254,3 +254,24 @@ def test_file_dialogs_start_at_the_repository_root(qapp, dialogs, monkeypatch, t
     window.choose_jar()
     assert starts[-1] == str(tmp_path / "picked")
     window.close()
+
+
+def test_env_setup_is_prefilled_and_follows_account(qapp, dialogs, monkeypatch):
+    monkeypatch.setattr(gui_app.getpass, "getuser", lambda: "alice")
+    window = gui_app.ArcadeSetupWindow()
+    text = window.env_edit.toPlainText()
+    assert text == (
+        "module load conda coenv/jdk/17.0.8\nconda activate /gscratch/<group>/alice/ded_env"
+    )
+    assert gui_app.env_setup_warnings(text)  # <group> is still a placeholder
+    window.account_edit.setText("cheme")
+    text = window.env_edit.toPlainText()
+    assert text.endswith("/gscratch/cheme/alice/ded_env")
+    assert gui_app.env_setup_warnings(text) == []
+    assert window.cluster_settings().env_setup == text
+
+    window.env_edit.setPlainText("source /my/venv/bin/activate")  # edited: no longer follows
+    window.account_edit.setText("other")
+    assert window.env_edit.toPlainText() == "source /my/venv/bin/activate"
+    assert gui_app.env_setup_warnings("")[0].startswith("Environment setup is empty")
+    window.close()

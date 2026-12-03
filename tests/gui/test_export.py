@@ -342,7 +342,9 @@ def test_empty_cluster_settings_leave_placeholders(tmp_path, template_writer):
         "##SBATCH", ""
     )
     env_lines = (run_dir / export.ENV_FILENAME).read_text().splitlines()
-    assert all(line.startswith("#") for line in env_lines)
+    # Only comments, plus a reminder that env.sh still loads nothing.
+    code = [line for line in env_lines if not line.startswith("#")]
+    assert len(code) == 1 and code[0].startswith("echo ") and "edit it" in code[0]
 
 
 def test_cluster_settings_reject_injected_lines(tmp_path, template_writer):
@@ -453,3 +455,20 @@ def test_spec_without_analysis_code_loads_empty(tmp_path, template_writer):
     data.pop("analysis_code")
     spec_path.write_text(json.dumps(data))
     assert export.load_run(spec_path).analysis_code == []
+
+
+def test_run_script_checks_python_before_running(tmp_path, template_writer):
+    spec_path = export.export_run(_spec(), tmp_path / "run", SAMPLE)
+    run_sh = (spec_path.parent / "run.sh").read_text()
+    assert run_sh.index("command -v python") < run_sh.index("exec python")
+    assert "sys.version_info < (3, 11)" in run_sh
+    assert 'python -c "import inverse_design"' in run_sh
+    env_sh = (spec_path.parent / "env.sh").read_text()
+    assert "loads no Java or Python yet" in env_sh  # empty env_setup
+
+
+def test_filled_env_setup_has_no_reminder(tmp_path, template_writer):
+    spec = replace(_spec(), cluster=ClusterSettings(env_setup="module load x"))
+    spec_path = export.export_run(spec, tmp_path / "run", SAMPLE)
+    env_sh = (spec_path.parent / "env.sh").read_text()
+    assert "module load x" in env_sh and "loads no Java" not in env_sh
