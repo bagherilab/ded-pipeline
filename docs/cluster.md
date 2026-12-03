@@ -50,10 +50,11 @@ ssh <user>@klone.hyak.uw.edu
 mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user>
 git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
+# wait for the compute node's prompt, then paste the rest
 module load conda coenv/jdk/17.0.8
 conda create -y -p $PWD/ded_env python=3.11
 conda activate $PWD/ded_env
-pip install -e ./ded-pipeline
+python -m pip install -e ./ded-pipeline
 python -c "import inverse_design" && java -version
 exit                                 # leave the compute job
 ```
@@ -67,11 +68,12 @@ Hyak:
 | Field | Example |
 |---|---|
 | Account | `<group>` |
+| Cluster folder | `<user>`: your folder under `/gscratch/<group>/` (where `ded_env` is) |
 | Partition | `compute` |
 | Time limit, one job | `1-00:00:00` (a whole calibration; resubmit to continue) |
 | Time limit, one array task | `04:00:00` (one ARCADE simulation) |
 | Memory per CPU | `4G` |
-| Environment setup | `module load conda coenv/jdk/17.0.8`<br>`conda activate /gscratch/<group>/<user>/ded_env` (prefilled: `<group>` follows Account, `<user>` is your login name) |
+| Environment setup | `module load conda coenv/jdk/17.0.8`<br>`conda activate /gscratch/<group>/<user>/ded_env` (prefilled from Account and Cluster folder) |
 
 Environment setup is prefilled for the Hyak layout of step 1; check that the path
 is where you created `ded_env`. The GUI warns while it is empty or still holds

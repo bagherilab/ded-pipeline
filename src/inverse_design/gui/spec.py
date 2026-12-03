@@ -177,6 +177,7 @@ class ClusterSettings:
     """
 
     account: str = ""
+    user: str = ""  # the user's folder under /gscratch/<account>/ (only fills env_setup)
     partition: str = ""
     env_setup: str = ""  # shell lines that load Java and activate the Python environment
     job_time: str = "1-00:00:00"
@@ -185,7 +186,7 @@ class ClusterSettings:
 
     def problems(self) -> list[str]:
         out: list[str] = []
-        for name in ("account", "partition", "job_time", "task_time", "mem_per_cpu"):
+        for name in ("account", "user", "partition", "job_time", "task_time", "mem_per_cpu"):
             value = getattr(self, name)
             if any(ch.isspace() for ch in value) or "#" in value:
                 out.append(f"Cluster {name.replace('_', ' ')} must be one word: {value!r}.")

@@ -67,6 +67,7 @@ def main(out_dir: Path) -> None:
         w.cpu_spin.setValue(32)
         w.run_dir_edit.setText(str(demo / "my_calibration"))
         w.account_edit.setText("mylab")
+        w.cluster_user_edit.setText("netid")
         w.partition_edit.setText("compute")
         w.job_time_edit.setText("08:00:00")
         w.env_edit.setPlainText(ENV_SETUP)

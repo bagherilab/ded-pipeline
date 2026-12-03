@@ -7,7 +7,6 @@ GUI does not run the calibration: it exports a run directory that is run with
 
 from __future__ import annotations
 
-import getpass
 import math
 import re
 import sys
@@ -114,23 +113,20 @@ ENV_PLACEHOLDER = (
     "conda activate /gscratch/<group>/<user>/ded_env"
 )
 ENV_NOTE = (
-    "Prefilled for UW Hyak from Account and your login name: the environment created once "
+    "Prefilled for UW Hyak from Account and Cluster folder: the environment created once "
     "with the README's cluster setup. Edit it if your path or cluster differs."
 )
 
 
-def default_env_setup(account: str) -> str:
+def default_env_setup(account: str, user: str) -> str:
     """env.sh lines for the README's Hyak setup: Java and /gscratch/<group>/<user>/ded_env.
 
-    ``<group>`` is the Slurm account and ``<user>`` the local login name, the usual Hyak
-    layout; an empty account leaves ``<group>`` for the user to replace.
+    ``<group>`` is the Slurm account and ``<user>`` the user's folder under it; an empty
+    value stays a placeholder that the validation flags.
     """
     group = account.strip() or "<group>"
-    try:
-        user = getpass.getuser()
-    except Exception:  # no login name available (e.g. some containers)
-        user = "<user>"
-    return f"module load conda coenv/jdk/17.0.8\nconda activate /gscratch/{group}/{user}/ded_env"
+    folder = user.strip() or "<user>"
+    return f"module load conda coenv/jdk/17.0.8\nconda activate /gscratch/{group}/{folder}/ded_env"
 
 
 def env_setup_warnings(env_setup: str) -> list[str]:
@@ -1303,22 +1299,28 @@ class ArcadeSetupWindow(QMainWindow):
         defaults = ClusterSettings()
         self.account_edit = QLineEdit(defaults.account)
         self.account_edit.setPlaceholderText("your Slurm account (on Hyak: hyakalloc)")
+        self.cluster_user_edit = QLineEdit(defaults.user)
+        self.cluster_user_edit.setPlaceholderText(
+            "your folder under /gscratch/<account>/ (where ded_env lives), e.g. your NetID"
+        )
         self.partition_edit = QLineEdit(defaults.partition)
         self.partition_edit.setPlaceholderText("e.g. compute")
         self.job_time_edit = QLineEdit(defaults.job_time)
         self.task_time_edit = QLineEdit(defaults.task_time)
         self.mem_edit = QLineEdit(defaults.mem_per_cpu)
         # Prefilled with the README's Hyak setup; follows the Account field until edited.
-        self._auto_env = default_env_setup(defaults.account)
+        self._auto_env = default_env_setup(defaults.account, defaults.user)
         self.env_edit = QPlainTextEdit(defaults.env_setup or self._auto_env)
         self.env_edit.setPlaceholderText(ENV_PLACEHOLDER)
         self.env_edit.setFixedHeight(64)
         self.env_edit.setStyleSheet("QPlainTextEdit { font-family: Menlo, Consolas, monospace; }")
         self.env_edit.setToolTip(ENV_NOTE)
         self.env_edit.textChanged.connect(self.refresh_validation)
-        self.account_edit.textChanged.connect(self._follow_account)
+        self.account_edit.textChanged.connect(self._follow_cluster_fields)
+        self.cluster_user_edit.textChanged.connect(self._follow_cluster_fields)
         for label, widget in (
             ("Account", self.account_edit),
+            ("Cluster folder (/gscratch/<account>/…)", self.cluster_user_edit),
             ("Partition", self.partition_edit),
             ("Time limit, one job (slurm_run.sh)", self.job_time_edit),
             ("Time limit, one array task", self.task_time_edit),
@@ -1330,16 +1332,18 @@ class ArcadeSetupWindow(QMainWindow):
                 widget.textChanged.connect(self.refresh_validation)
         return box
 
-    def _follow_account(self, account: str) -> None:
-        """Keep the prefilled env.sh path in step with Account until the user edits it."""
+    def _follow_cluster_fields(self, *_args) -> None:
+        """Keep the prefilled env.sh path in step with Account and Cluster folder until
+        the user edits it."""
         if self.env_edit.toPlainText().strip() != self._auto_env:
             return
-        self._auto_env = default_env_setup(account)
+        self._auto_env = default_env_setup(self.account_edit.text(), self.cluster_user_edit.text())
         self.env_edit.setPlainText(self._auto_env)
 
     def cluster_settings(self) -> ClusterSettings:
         return ClusterSettings(
             account=self.account_edit.text().strip(),
+            user=self.cluster_user_edit.text().strip(),
             partition=self.partition_edit.text().strip(),
             env_setup=self.env_edit.toPlainText().strip(),
             job_time=self.job_time_edit.text().strip(),
@@ -1350,6 +1354,7 @@ class ArcadeSetupWindow(QMainWindow):
     def set_cluster_settings(self, cluster: ClusterSettings) -> None:
         self._auto_env = ""  # a loaded run keeps its own env.sh lines
         self.account_edit.setText(cluster.account)
+        self.cluster_user_edit.setText(cluster.user)
         self.partition_edit.setText(cluster.partition)
         self.env_edit.setPlainText(cluster.env_setup)
         self.job_time_edit.setText(cluster.job_time)

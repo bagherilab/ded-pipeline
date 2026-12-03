@@ -218,11 +218,11 @@ into the run directory ([docs/gui.md](docs/gui.md#screen-2--target-metrics)).
 ![Screen 2: target metrics](docs/img/gui_screen2.png)
 
 **Screen 3: DED settings and export.** Set particles, generations and CPUs. For
-the cluster, fill in *Account* (your Slurm account; on Hyak, `hyakalloc` lists
-it): *Environment setup* then reads
-`conda activate /gscratch/<group>/<user>/ded_env` with your account and login
-name, the environment you create in steps 5–8; correct it if yours lives
-elsewhere. Then *Export run directory* and *Dry run*.
+the cluster, fill in *Account* (your Slurm account `<group>`; on Hyak,
+`hyakalloc` lists it) and *Cluster folder* (your folder `<user>` under
+`/gscratch/<group>/`, often your NetID): *Environment setup* then reads
+`conda activate /gscratch/<group>/<user>/ded_env`, the environment you create in
+steps 5–8. Then *Export run directory* and *Dry run*.
 
 ![Screen 3: DED settings and export](docs/img/gui_screen3.png)
 
@@ -235,15 +235,20 @@ metrics, and the files each step writes: [docs/gui.md](docs/gui.md).
 
 Once per cluster, install the package in a Python environment on `/gscratch`,
 which every compute node sees. Install it inside a short compute job, not on the
-login node (about 10 minutes; replace `<group>` and `<user>`):
+login node (about 10 minutes; replace `<group>` and `<user>` as in Screen 3).
+`srun` opens a shell on a compute node: wait for its prompt before you paste the
+lines after it, rather than pasting the block at once.
 
 ```bash
 mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user>
 git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
+# now on the compute node:
 module load conda coenv/jdk/17.0.8
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
-pip install -e ./ded-pipeline && exit
+python -m pip install -e ./ded-pipeline
+python -c "import inverse_design" && echo "installed"   # must print: installed
+exit
 ```
 
 `env.sh` in the run directory activates this environment (the GUI's
@@ -320,9 +325,10 @@ Hyak:
 # once: clone and install the package inside a short compute job
 mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user> && git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
+# on the compute node (wait for its prompt):
 module load conda coenv/jdk/17.0.8
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
-pip install -e ./ded-pipeline && exit
+python -m pip install -e ./ded-pipeline && python -c "import inverse_design" && exit
 
 # per calibration: copy from your computer (runs/ must already exist), then on the cluster
 rsync -av ~/runs/my_calibration/ <user>@klone.hyak.uw.edu:/gscratch/<group>/<user>/runs/my_calibration/
