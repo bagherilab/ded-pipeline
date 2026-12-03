@@ -240,19 +240,25 @@ def test_file_dialogs_start_at_the_repository_root(qapp, dialogs, monkeypatch, t
     root = Path(gui_app.__file__).resolve().parents[3]
     assert gui_app._repo_root() == root
     starts: list = []
+    picked = tmp_path / "picked"
+    picked.mkdir()
 
-    def fake_open(_parent, _caption, directory, _filter):
+    def fake_file(_parent, _caption, directory, _filter):
         starts.append(directory)
-        return str(tmp_path / "picked" / "arcade.jar"), ""
+        return str(picked / "x.jar"), ""
 
-    monkeypatch.setattr(gui_app.QFileDialog, "getOpenFileName", fake_open)
+    def fake_dir(_parent, _caption, directory):
+        starts.append(directory)
+        return ""
+
+    monkeypatch.setattr(gui_app.QFileDialog, "getOpenFileName", fake_file)
+    monkeypatch.setattr(gui_app.QFileDialog, "getExistingDirectory", fake_dir)
     window = gui_app.ArcadeSetupWindow()
+    window.choose_jar()  # a file in another folder: the next dialogs still open at root
+    window.choose_run_dir()
+    window.add_code_folder()
     window.choose_jar()
-    window.choose_jar()
-    assert starts == [str(root), str(root)]  # tmp_path/picked does not exist
-    (tmp_path / "picked").mkdir()
-    window.choose_jar()
-    assert starts[-1] == str(tmp_path / "picked")
+    assert starts == [str(root)] * 4
     window.close()
 
 

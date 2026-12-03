@@ -411,7 +411,6 @@ class ArcadeSetupWindow(QMainWindow):
         self.custom_file: Optional[Path] = None
         self.custom_error: Optional[str] = None
         self.analysis_code: list[Path] = []
-        self.browse_dir = _repo_root()  # where the next file dialog opens
         self.hidden_hyper = Hyperparameters()  # keeps fields the form does not show
         self.test_worker: Optional[CustomMetricTestWorker] = None
         self.last_export: Optional[Path] = None
@@ -730,13 +729,8 @@ class ArcadeSetupWindow(QMainWindow):
 
     # ------------------------------------------------------------ file dialogs
     def _dialog_dir(self) -> str:
-        """Start folder for a file dialog: the repository root, then the last folder used."""
-        return str(self.browse_dir if self.browse_dir.is_dir() else _repo_root())
-
-    def _remember(self, path: str | Path, *, is_dir: bool = False) -> None:
-        if path:
-            path = Path(path)
-            self.browse_dir = path if is_dir else path.parent
+        """Start folder for every file dialog: the repository root."""
+        return str(_repo_root())
 
     # --------------------------------------------------- screen 1: parameters
     def choose_template(self) -> None:
@@ -744,13 +738,11 @@ class ArcadeSetupWindow(QMainWindow):
             self, "ARCADE XML template", self._dialog_dir(), XML_FILTER
         )
         if path:
-            self._remember(path)
             self.load_template(Path(path))
 
     def choose_jar(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "ARCADE JAR", self._dialog_dir(), JAR_FILTER)
         if path:
-            self._remember(path)
             self.jar_edit.setText(path)
 
     def load_template(self, path: Path, *, apply_settings: bool = True) -> bool:
@@ -1012,7 +1004,6 @@ class ArcadeSetupWindow(QMainWindow):
             self, "Custom metrics file", self._dialog_dir(), PY_FILTER
         )
         if path:
-            self._remember(path)
             self.load_custom_file(Path(path))
 
     def new_custom_file(self) -> None:
@@ -1024,7 +1015,6 @@ class ArcadeSetupWindow(QMainWindow):
         )
         if not path:
             return
-        self._remember(path)
         try:
             metrics_plugin.write_custom_metrics_template(Path(path))
         except Exception as exc:
@@ -1056,8 +1046,6 @@ class ArcadeSetupWindow(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Analysis code (.py files)", self._dialog_dir(), PY_FILTER
         )
-        if paths:
-            self._remember(paths[0])
         self.set_analysis_code(self.analysis_code + [Path(p) for p in paths])
 
     def add_code_folder(self) -> None:
@@ -1065,7 +1053,6 @@ class ArcadeSetupWindow(QMainWindow):
             self, "Analysis code (a package folder)", self._dialog_dir()
         )
         if folder:
-            self._remember(Path(folder).parent, is_dir=True)
             self.set_analysis_code(self.analysis_code + [Path(folder)])
 
     def clear_analysis_code(self) -> None:
@@ -1122,7 +1109,6 @@ class ArcadeSetupWindow(QMainWindow):
             self, "ARCADE particle output folder", self._dialog_dir()
         )
         if folder:
-            self._remember(Path(folder).parent, is_dir=True)
             self.start_metric_test(Path(folder))
 
     def start_metric_test(self, folder: Path) -> None:
@@ -1373,7 +1359,6 @@ class ArcadeSetupWindow(QMainWindow):
     def choose_run_dir(self) -> None:
         path = QFileDialog.getExistingDirectory(self, "Run directory", self._dialog_dir())
         if path:
-            self._remember(Path(path).parent, is_dir=True)
             self.run_dir_edit.setText(path)
 
     def _run_dir(self) -> Optional[Path]:
@@ -1560,7 +1545,6 @@ class ArcadeSetupWindow(QMainWindow):
             self, "Open run_spec.json", self._dialog_dir(), SPEC_FILTER
         )
         if path:
-            self._remember(path)
             self.load_run_spec(Path(path))
 
     def load_run_spec(self, path: Path) -> bool:

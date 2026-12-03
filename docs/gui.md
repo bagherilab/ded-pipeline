@@ -61,7 +61,7 @@ are.
 ![Screen 1: ARCADE template and parameters](img/gui_screen1.png)
 
 Pick your XML template and the ARCADE JAR (file dialogs open at the repository
-root, then at the last folder used). The GUI lists, alphabetically, every numeric parameter
+root). The GUI lists, alphabetically, every numeric parameter
 in the template (plain numbers and the MU/SIGMA or MIN/MAX fields of
 `NORMAL(...)`/`UNIFORM(...)`). Tick the ones to perturb and edit their uniform
 prior range (default 0.5x-1.5x of the template value); unticked parameters keep
