@@ -202,7 +202,9 @@ poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_
 (`src/inverse_design/models/arcade-logging-necrotic.jar`, from
 [Installation](#arcade-jar)),
 set 3 seeds per particle, tick the parameters to perturb and set their uniform
-prior ranges (here the filter `_MU` shows the three); the rest keep their
+prior ranges (the list is alphabetical; the filter `_MU` shows the 14 mean
+parameters, of which the example ticks `CELL_VOLUME_MU`, `MIGRATORY_THRESHOLD_MU`
+and `SYNTHESIS_DURATION_MU`); the rest keep their
 template values.
 
 ![Screen 1: ARCADE template and parameters](docs/img/gui_screen1.png)
