@@ -159,10 +159,11 @@ def test_builtin_metrics_list() -> None:
 def test_template_loads_three_metrics_with_expected_values(particle: Path, template: Path) -> None:
     metrics = mp.load_custom_metrics(template)
     # Imported helpers (colony_diameter_um, slope, ...) are not metrics.
-    assert list(metrics) == ["final_cell_count", "final_diameter_mm", "late_growth_mm_per_day"]
+    # The pasted helper _count_living_cells is private, so it is not a metric.
+    assert list(metrics) == ["final_living_cells", "final_diameter_mm", "late_growth_mm_per_day"]
     seeds = mp.iter_seed_views(particle)
-    # A hexagon of radius r holds 1 + 3 r (r + 1) cells.
-    assert [metrics["final_cell_count"](s) for s in seeds] == [19, 19, 7]
+    # A hexagon of radius r holds 1 + 3 r (r + 1) cells; ids 3, 7, 11, ... are NECROTIC.
+    assert [metrics["final_living_cells"](s) for s in seeds] == [14, 14, 5]
     assert [metrics["final_diameter_mm"](s) for s in seeds] == pytest.approx([0.15, 0.15, 0.09])
     late = [metrics["late_growth_mm_per_day"](s) for s in seeds]
     assert late == pytest.approx([0.12, 0.12, 0.0])
@@ -301,8 +302,8 @@ def test_compute_builtins_and_customs(particle: Path, template: Path) -> None:
 def test_compute_all_customs_when_names_omitted(particle: Path, template: Path) -> None:
     out = mp.compute_particle_metrics(particle, [], template)
     assert set(out) == {
-        "final_cell_count",
-        "final_cell_count_std",
+        "final_living_cells",
+        "final_living_cells_std",
         "final_diameter_mm",
         "final_diameter_mm_std",
         "late_growth_mm_per_day",

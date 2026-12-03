@@ -366,14 +366,17 @@ so a metric can hand them to code you already have:
       seed.locations_file(t)    path of the LOCATIONS.json file at snapshot t
       seed.folder               the folder holding every seed's files
       seed.seed                 seed number (int)
-Put your module (a .py file or a package folder) under "Analysis code" in the
+The first metric below, final_living_cells, shows the pattern: your function
+takes a file path, and the metric passes it seed.cells_file(...). Either paste
+your function into this file with a name starting with "_" (a pasted function
+that takes one argument would otherwise count as a metric), or keep it in your
+own module and import it:
+
+    from my_analysis import count_living_cells
+
+Put that module (a .py file or a package folder) under "Analysis code" in the
 GUI: it is copied into the run directory next to this file, so the import also
-works on the cluster. Example (``my_analysis.py`` with your ``tumor_count``):
-
-    from my_analysis import tumor_count
-
-    def final_tumor_count(seed):
-        return tumor_count(seed.cells_file(seed.last_timestamp))
+works on the cluster. Imported functions never count as metrics.
 
 Or use the parsed data
 ----------------------
@@ -396,10 +399,23 @@ import math
 from inverse_design.gui.metric_helpers import colony_diameter_um, count_state, n_cells, slope
 
 
-def final_cell_count(seed):
-    """Cells at the last snapshot, read from the raw file as your own code would."""
-    with open(seed.cells_file(seed.last_timestamp)) as fh:
-        return len(json.load(fh))
+# --- Your own analysis code ------------------------------------------------
+# Paste it here (name starting with "_"), or import it from your module instead:
+#     from my_analysis import count_living_cells
+def _count_living_cells(cells_path):
+    """Stands in for YOUR existing function: it takes a CELLS.json path."""
+    with open(cells_path) as fh:
+        cells = json.load(fh)
+    return sum(cell["state"] not in ("NECROTIC", "APOPTOTIC") for cell in cells)
+
+
+# --- The metric: wrap your function -----------------------------------------
+def final_living_cells(seed):
+    """Living cells at the last snapshot, computed by your own function."""
+    return _count_living_cells(seed.cells_file(seed.last_timestamp))
+
+
+# --- Metrics written with the parsed data -----------------------------------
 
 
 def final_diameter_mm(seed):
@@ -433,8 +449,8 @@ def late_growth_mm_per_day(seed):
 
 
 def write_custom_metrics_template(path: Path) -> None:
-    """Write a commented example file (final cell count from the raw file, final
-    colony diameter in mm and the late-time diameter slope in mm/day) that users edit.
+    """Write a commented example file (living cells via a wrapped user function,
+    final colony diameter in mm and the late-time diameter slope in mm/day) that users edit.
 
     Overwrites an existing file; parent directories are created.
     """

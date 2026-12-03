@@ -60,7 +60,8 @@ are.
 
 ![Screen 1: ARCADE template and parameters](img/gui_screen1.png)
 
-Pick your XML template and the ARCADE JAR. The GUI lists every numeric parameter
+Pick your XML template and the ARCADE JAR (file dialogs open at the repository
+root, then at the last folder used). The GUI lists, alphabetically, every numeric parameter
 in the template (plain numbers and the MU/SIGMA or MIN/MAX fields of
 `NORMAL(...)`/`UNIFORM(...)`). Tick the ones to perturb and edit their uniform
 prior range (default 0.5x-1.5x of the template value); unticked parameters keep
@@ -78,8 +79,8 @@ GUI warns about odd values.
 Tick built-in metrics (doubling time, colony growth, symmetry, ...) and enter one
 target value each, for the median across seeds and/or the SD across seeds
 (`_std`). For your own metrics, click *New from template…*: it writes a
-`custom_metrics.py` with three working examples (`final_cell_count`,
-`final_diameter_mm`, `late_growth_mm_per_day`). The rules for a custom metric:
+`custom_metrics.py` with three working examples (`final_living_cells`, which
+wraps a function of your own, `final_diameter_mm`, `late_growth_mm_per_day`). The rules for a custom metric:
 
 - every top-level function whose name does not start with `_` and that takes one
   argument is a metric; its name is the metric name (no clash with a built-in
@@ -93,15 +94,19 @@ target value each, for the median across seeds and/or the SD across seeds
 output, call it from a metric with the raw file paths instead of learning a new
 API: `seed.last_timestamp` (the final snapshot), `seed.timestamps` (all
 snapshots), `seed.cells_file(t)` and `seed.locations_file(t)` (the CELLS.json and
-LOCATIONS.json paths at snapshot `t`), and `seed.folder`. For example, with your
-own `my_analysis.py`:
+LOCATIONS.json paths at snapshot `t`), and `seed.folder`. The metric only wraps
+your function:
 
 ```python
-from my_analysis import tumor_count
+from my_analysis import count_living_cells   # your own module
 
-def final_tumor_count(seed):
-    return tumor_count(seed.cells_file(seed.last_timestamp))
+def final_living_cells(seed):
+    return count_living_cells(seed.cells_file(seed.last_timestamp))
 ```
+
+You can also paste your function into `custom_metrics.py` instead of importing
+it; then start its name with `_` (as `_count_living_cells` in the template),
+because a pasted function that takes one argument would count as a metric.
 
 Add the module under *Analysis code* (*Add file…* for a `.py` file, *Add
 folder…* for a package). Export copies it into the run directory next to

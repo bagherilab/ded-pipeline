@@ -224,3 +224,33 @@ def test_custom_metric_test_runs_in_thread(qapp, dialogs, monkeypatch, tmp_path)
             break
     assert shown and "1 seed error" in window.test_status.text()
     window.close()
+
+
+def test_parameters_are_listed_alphabetically(qapp, dialogs):
+    window = gui_app.ArcadeSetupWindow()
+    assert window.load_template(SAMPLE), dialogs
+    labels = [d.label for d in window.detected]
+    assert labels == sorted(labels, key=lambda label: (label.lower(), label))
+    shown = [window.param_table.item(row, 1).text() for row in range(len(labels))]
+    assert shown == labels
+    window.close()
+
+
+def test_file_dialogs_start_at_the_repository_root(qapp, dialogs, monkeypatch, tmp_path):
+    root = Path(gui_app.__file__).resolve().parents[3]
+    assert gui_app._repo_root() == root
+    starts: list = []
+
+    def fake_open(_parent, _caption, directory, _filter):
+        starts.append(directory)
+        return str(tmp_path / "picked" / "arcade.jar"), ""
+
+    monkeypatch.setattr(gui_app.QFileDialog, "getOpenFileName", fake_open)
+    window = gui_app.ArcadeSetupWindow()
+    window.choose_jar()
+    window.choose_jar()
+    assert starts == [str(root), str(root)]  # tmp_path/picked does not exist
+    (tmp_path / "picked").mkdir()
+    window.choose_jar()
+    assert starts[-1] == str(tmp_path / "picked")
+    window.close()
