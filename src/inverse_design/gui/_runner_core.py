@@ -19,7 +19,9 @@ import datetime
 import functools
 import logging
 import os
+import re
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
@@ -57,6 +59,8 @@ FINAL_PARTICLES_CSV = "final_particles.csv"
 SPEC_SNAPSHOT_JSON = "run_spec_used.json"
 INPUT_FOLDER = "input_folder"
 STD_SUFFIX = "_std"
+# The ARCADE JAR is Java 11 bytecode (class file version 55); the paper ran Java 17.
+MIN_JAVA_VERSION = 11
 
 # The paper's kernel branches on config_params["perturbed_config"]; "cellular" is the
 # branch for plain continuous parameters, which is what every GUI parameter is.
@@ -296,6 +300,37 @@ def find_java() -> Optional[str]:
     return shutil.which("java")
 
 
+def java_version(java: str) -> Optional[int]:
+    """Major version of ``java`` (8 for 1.8, 17 for 17.0.8), or None if unknown."""
+    try:
+        out = subprocess.run(
+            [java, "-version"], capture_output=True, text=True, timeout=60, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(r'version "(\d+)(?:\.(\d+))?', out.stderr + out.stdout)
+    if match is None:
+        return None
+    major = int(match.group(1))
+    if major == 1 and match.group(2) is not None:  # 1.8 -> 8
+        major = int(match.group(2))
+    return major
+
+
+def java_problem() -> Optional[str]:
+    """Why the ``java`` on PATH cannot run ARCADE, or None (also when its version is unknown)."""
+    java = find_java()
+    if java is None:
+        return f"Java was not found on PATH; ARCADE needs Java {MIN_JAVA_VERSION} or newer."
+    version = java_version(java)
+    if version is not None and version < MIN_JAVA_VERSION:
+        return (
+            f"{java} is Java {version}; ARCADE needs Java {MIN_JAVA_VERSION} or newer "
+            "(put a newer java first on PATH, e.g. in env.sh)."
+        )
+    return None
+
+
 # --------------------------------------------------------------------------------------
 # Model-specific steps (module-level so tests can replace them)
 # --------------------------------------------------------------------------------------
@@ -334,8 +369,9 @@ def simulate_particles(
     inputs_dir: Path, output_dir: Path, jar_path: Path, indices: Sequence[int], n_cpu: int
 ) -> None:
     """Run ARCADE for ``inputs_dir/input_<i>.xml`` (i in ``indices``) via the paper's runner."""
-    if find_java() is None:
-        raise RuntimeError("Java was not found on PATH; ARCADE needs Java 17 or newer.")
+    problem = java_problem()
+    if problem is not None:
+        raise RuntimeError(problem)
     if not Path(jar_path).is_file():
         raise RuntimeError(f"ARCADE JAR not found: {jar_path}")
     from inverse_design.examples.run_simulations import run_simulations
@@ -719,8 +755,13 @@ class GuiABCSMCRF(ABCSMCRF):
         stats = metrics[list(self.target_names)].to_numpy(dtype=float)
         n_valid = int(np.isfinite(stats).all(axis=1).sum())
         if n_valid == 0:
+            bad = (~np.isfinite(stats)).sum(axis=0)
+            counts = ", ".join(f"{name} {int(k)}/{n}" for name, k in zip(self.target_names, bad))
             raise RuntimeError(
-                f"iter_{g}: none of the {n} simulations produced finite target metrics. "
+                f"iter_{g}: none of the {n} simulations produced finite target metrics "
+                f"(non-finite values per target: {counts}; a simulation that did not "
+                "finish counts for every target). doub_time is inf when the colony does not "
+                "grow, e.g. in a very short simulation. "
                 f"Check {self.layout.output_root / 'simulation_run.log'} and the ARCADE "
                 f"outputs under {self.layout.iter_out(g) / 'inputs'}."
             )

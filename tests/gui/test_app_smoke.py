@@ -93,7 +93,7 @@ def test_pages_switch(qapp, dialogs):
     window.show()
     assert "ARCADE" in gui_app.STAGE_NAMES[0] and "DED" in gui_app.STAGE_NAMES[2]
     titles = {box.title() for box in window.findChildren(gui_app.QGroupBox)}
-    assert "DED hyperparameters" in titles
+    assert any(t.startswith("DED hyperparameters") for t in titles)
     assert any(t.startswith("ARCADE simulation settings") for t in titles)
     for index in (1, 2, 1, 0):
         window.go_to(index)
@@ -108,7 +108,7 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch
     window = gui_app.ArcadeSetupWindow()
     assert window.load_template(SAMPLE)
     assert window.param_table.rowCount() == 3
-    assert window.param_box.title() == "Detected parameters (3)"
+    assert window.param_box.title().startswith("Detected parameters (3)")
     assert window.duration_ticks.text() == "= 10080 ticks"
 
     window.filter_edit.setText("glucose")

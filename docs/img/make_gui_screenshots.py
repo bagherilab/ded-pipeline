@@ -2,10 +2,11 @@
 
     QT_QPA_PLATFORM=offscreen poetry run python docs/img/make_gui_screenshots.py
 
-Loads the sample template into a temporary folder, ticks a few parameters and metrics
-(illustrative targets, not the paper's), exports a run directory there, and saves one PNG
-per screen. Absolute paths in the window are shown as ~/arcade_demo/... so no local path
-ends up in the images. The ARCADE JAR is an empty placeholder file.
+Fills the GUI with the README's worked example (three parameters, three targets; the
+targets are the medians of simulations at the template's own parameter values), exports a
+run directory into a temporary folder, and saves one PNG per screen. Absolute paths in the
+window are shown as ~/arcade_demo/... so no local path ends up in the images. The ARCADE
+JAR is an empty placeholder file.
 """
 
 from __future__ import annotations
@@ -15,31 +16,24 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMessageBox
 
 from inverse_design.gui import app as gui_app
-from inverse_design.gui import metrics_plugin
-from inverse_design.gui.spec import MetricSpec
+from inverse_design.gui.spec import MetricSpec, ParameterSpec
 
 REPO = Path(__file__).resolve().parents[2]
 SAMPLE = REPO / "src/inverse_design/sample_inputs/sample_combined_v3.xml"
-PERTURB = {
-    "CELL_VOLUME_MU",
-    "NECROTIC_FRACTION",
-    "ACCURACY",
-    "AFFINITY",
-    "COMPRESSION_TOLERANCE",
-    "SYNTHESIS_DURATION_MU",
-    "GLUCOSE_UPTAKE_RATE_MU",
-    "MIGRATORY_THRESHOLD_MU",
+RANGES = {  # prior ranges; the template's values (637, 2250, 10) are the truth to recover
+    "SYNTHESIS_DURATION_MU": (400.0, 900.0),
+    "CELL_VOLUME_MU": (1500.0, 3000.0),
+    "MIGRATORY_THRESHOLD_MU": (2.0, 20.0),
 }
-BUILTIN_TARGETS = [
-    MetricSpec("doub_time", "builtin", 30.0),
-    MetricSpec("colony_growth", "builtin", 25.0),
-    MetricSpec("symmetry", "builtin", 0.8),
-    MetricSpec("act_ratio", "builtin", 0.6),
+TARGETS = [
+    MetricSpec("doub_time", "builtin", 43.2),
+    MetricSpec("colony_growth", "builtin", 28.4),
+    MetricSpec("symmetry", "builtin", 0.9),
 ]
+ENV_SETUP = "module load conda coenv/jdk/17.0.8\nconda activate /gscratch/<group>/<user>/ded_env"
 
 
 def main(out_dir: Path) -> None:
@@ -50,26 +44,33 @@ def main(out_dir: Path) -> None:
 
     qapp = QApplication.instance() or QApplication([])
     w = gui_app.ArcadeSetupWindow()
-    w.resize(1440, 960)
+    w.resize(1280, 880)
     w.show()
     try:
         shutil.copyfile(SAMPLE, demo / "template.xml")
         assert w.load_template(demo / "template.xml")
         (demo / "arcade.jar").touch()
         w.jar_edit.setText(str(demo / "arcade.jar"))
-        for row in range(w.param_table.rowCount()):
-            if w.param_table.item(row, 1).text() in PERTURB:
-                w.param_table.item(row, 0).setCheckState(Qt.CheckState.Checked)
-
-        custom = demo / "custom_metrics.py"
-        metrics_plugin.write_custom_metrics_template(custom)
-        assert w.load_custom_file(custom)
-        w.builtin_table.apply(BUILTIN_TARGETS)
-        w.custom_table.apply([MetricSpec("final_diameter_mm", "custom", 1.5)])
+        detected = {d.label: d for d in w.detected}
+        params = [
+            ParameterSpec(detected[label].ref.key, label, detected[label].xml_value, lo, hi)
+            for label, (lo, hi) in RANGES.items()
+        ]
+        assert not w.apply_parameters(params)
+        w.seeds_spin.setValue(3)
+        w.builtin_table.apply(TARGETS)
         w._refresh_metric_count()
 
-        w.run_dir_edit.setText(str(demo / "run"))
+        w.particles_spin.setValue(128)
+        w.generations_spin.setValue(5)
+        w.cpu_spin.setValue(32)
+        w.run_dir_edit.setText(str(demo / "my_calibration"))
+        w.account_edit.setText("<group>")
+        w.partition_edit.setText("compute")
+        w.job_time_edit.setText("08:00:00")
+        w.env_edit.setPlainText(ENV_SETUP)
         assert w.export_run_dir() is not None
+        w.filter_edit.setText("_MU")  # the three perturbed parameters on one screen
 
         originals: dict = {}
 

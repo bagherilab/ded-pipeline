@@ -149,8 +149,10 @@ def check_spec(spec: RunSpec, *, need_java: bool = True) -> list[str]:
     custom = spec.resolve(spec.custom_metrics_file)
     if custom is not None and not custom.is_file():
         problems.append(f"Custom metrics file not found: {custom}")
-    if need_java and core.find_java() is None:
-        problems.append("Java was not found on PATH; ARCADE needs Java 17 or newer.")
+    if need_java:
+        java_problem = core.java_problem()
+        if java_problem is not None:
+            problems.append(java_problem)
     if not problems:
         problems += core.validate_against_plugins(spec)
     return problems
@@ -204,6 +206,9 @@ def format_plan(spec: RunSpec) -> str:
     sim, hp = spec.simulation, spec.hyperparameters
     layout = GuiRunLayout.from_spec(spec)
     java = core.find_java()
+    if java is not None:
+        version = core.java_version(java)
+        java = f"{java} (Java {version})" if version is not None else java
     lines = [
         "ARCADE calibration plan",
         f"  template      {spec.resolve(spec.template_path)}",
