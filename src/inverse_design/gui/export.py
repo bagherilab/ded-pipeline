@@ -6,6 +6,7 @@ Pure Python (no Qt) so it can be tested and scripted. A run directory holds::
         run_spec.json       # what to run (paths relative to run_dir)
         template.xml        # the ARCADE template with the simulation settings applied
         custom_metrics.py   # copy of the user's custom metrics file (optional)
+        <your code>         # copies of the user's own .py files/packages it imports (optional)
         <name>.jar          # copy of the ARCADE JAR (optional; jar_path is then relative)
         run.sh              # python -m inverse_design.gui.run <run_dir>/run_spec.json
         env.sh              # cluster: loads Java and the Python environment
@@ -87,6 +88,7 @@ def build_spec(
     paths: Optional[RunPaths] = None,
     custom_metrics_file: Optional[Path | str] = None,
     cluster: Optional[ClusterSettings] = None,
+    analysis_code: Iterable[Path | str] = (),
 ) -> RunSpec:
     """Assemble a RunSpec from GUI state (source paths, not yet the run-dir copies)."""
     return RunSpec(
@@ -98,6 +100,7 @@ def build_spec(
         hyperparameters=hyperparameters or Hyperparameters(),
         paths=paths or RunPaths(),
         custom_metrics_file=str(custom_metrics_file) if custom_metrics_file else None,
+        analysis_code=[str(c) for c in analysis_code],
         cluster=cluster or ClusterSettings(),
     )
 
@@ -147,6 +150,25 @@ def _write_template(source: Path, dest: Path, simulation: SimulationSettings) ->
         os.replace(tmp, dest)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _copy_analysis_code(src: Path, dest: Path) -> None:
+    """Copy one .py file or package folder (skipping caches) unless it is already there."""
+    if _same_file(src, dest):
+        return
+    if src.is_dir():
+        if dest.exists() and not dest.is_dir():
+            dest.unlink()
+        shutil.copytree(
+            src,
+            dest,
+            dirs_exist_ok=True,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"),
+        )
+    else:
+        if dest.is_dir():
+            shutil.rmtree(dest)
+        shutil.copyfile(src, dest)
 
 
 def _run_script() -> str:
@@ -340,6 +362,10 @@ def _readme(spec: RunSpec) -> str:
         if spec.custom_metrics_file
         else ""
     )
+    custom += "".join(
+        f"  {name:<18} copy of your analysis code (imported by {CUSTOM_METRICS_FILENAME})\n"
+        for name in spec.analysis_code
+    )
     jar_relative = spec.jar_path and not Path(spec.jar_path).is_absolute()
     jar_line = (
         f"  {spec.jar_path:<18} copy of the ARCADE JAR (jar_path in run_spec.json points here)\n"
@@ -450,12 +476,30 @@ def export_run(
             raise ExportError(f"Cannot copy the ARCADE JAR: {jar_src} does not exist.")
         if jar_src.name in _RESERVED_NAMES:
             raise ExportError(f"The ARCADE JAR may not be named {jar_src.name}.")
+    code_srcs: list[Path] = []
+    taken = _RESERVED_NAMES | {spec.paths.input_dir, spec.paths.output_dir, "slurm_logs"}
+    if jar_src is not None:
+        taken = taken | {jar_src.name}
+    for entry in spec.analysis_code:
+        src = spec.resolve(entry)
+        assert src is not None
+        src = src.resolve()
+        if not src.exists():
+            raise ExportError(f"Analysis code not found: {src}")
+        if src.is_file() and src.suffix != ".py":
+            raise ExportError(f"Analysis code must be a .py file or a folder: {src}")
+        if src.name in taken:
+            raise ExportError(
+                f"Analysis code {src.name!r} would overwrite a run-directory file; rename it."
+            )
+        code_srcs.append(src)
 
     out = replace(
         spec,
         template_path=TEMPLATE_FILENAME,
         jar_path=jar_src.name if jar_src is not None else _absolute_jar(spec),
         custom_metrics_file=CUSTOM_METRICS_FILENAME if custom_src else None,
+        analysis_code=[src.name for src in code_srcs],
         base_dir=None,
     )
     _check_target(run_dir, out, overwrite)
@@ -467,6 +511,8 @@ def export_run(
         shutil.copyfile(custom_src, custom_dest)
     if jar_src is not None and not _same_file(jar_src, run_dir / jar_src.name):
         shutil.copyfile(jar_src, run_dir / jar_src.name)
+    for src in code_srcs:
+        _copy_analysis_code(src, run_dir / src.name)
 
     spec_path = run_dir / SPEC_FILENAME
     save_spec(out, spec_path)

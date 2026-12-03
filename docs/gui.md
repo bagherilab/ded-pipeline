@@ -7,7 +7,7 @@ editing JSON or Python. The work has two stages:
 
 | Stage | Tool | What it does | What you get |
 |---|---|---|---|
-| 1. Set up | GUI (`python -m inverse_design.gui`) | collects the ARCADE template, perturbed parameters, target metrics and DED hyperparameters | a run directory: `run_spec.json`, `template.xml`, the ARCADE JAR, `custom_metrics.py` (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt` |
+| 1. Set up | GUI (`python -m inverse_design.gui`) | collects the ARCADE template, perturbed parameters, target metrics and DED hyperparameters | a run directory: `run_spec.json`, `template.xml`, the ARCADE JAR, `custom_metrics.py` and your analysis code (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt` |
 | 2. Run | `run.sh` (the DED driver) | every generation: write ARCADE inputs → run ARCADE → compute metrics → random-forest weights → perturb into the next generation; resumes after an interruption | `arcade_outputs/final_particles.csv`, `final_candidates.csv` and `final_summary.png` |
 
 The GUI does not run ARCADE itself: a calibration is thousands of simulations
@@ -25,7 +25,7 @@ Paths below are relative to the exported run directory; `g` is the generation
 
 | Step | Reads | Writes |
 |---|---|---|
-| GUI export | your template, the JAR, `custom_metrics.py` (if any), the Slurm fields | `run_spec.json`, `template.xml`, a copy of the JAR, `custom_metrics.py` (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt`, `slurm_logs/` |
+| GUI export | your template, the JAR, `custom_metrics.py` and your analysis code (if any), the Slurm fields | `run_spec.json`, `template.xml`, a copy of the JAR, `custom_metrics.py` and your analysis code (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt`, `slurm_logs/` |
 | Start of `run.sh` | `run_spec.json` | `arcade_outputs/run_spec_used.json`, `targets.json`, `param_columns.json`, `run_status.txt` (updated at every step until the run ends) |
 | Sample generation `g` | `run_spec.json` (ranges); for `g ≥ 1` also the parameters and weights of generation `g−1` | `arcade_inputs/iter_g/parameter_log.csv`, `lineage.csv` (`g ≥ 1`) |
 | Write inputs | `template.xml`, `parameter_log.csv` | `arcade_inputs/iter_g/inputs/input_i.xml` |
@@ -78,18 +78,42 @@ GUI warns about odd values.
 Tick built-in metrics (doubling time, colony growth, symmetry, ...) and enter one
 target value each, for the median across seeds and/or the SD across seeds
 (`_std`). For your own metrics, click *New from template…*: it writes a
-`custom_metrics.py` with two working examples (`final_diameter_mm`,
-`late_growth_mm_per_day`). The rules for a custom metric:
+`custom_metrics.py` with three working examples (`final_cell_count`,
+`final_diameter_mm`, `late_growth_mm_per_day`). The rules for a custom metric:
 
 - every top-level function whose name does not start with `_` and that takes one
   argument is a metric; its name is the metric name (no clash with a built-in
   name, no `_std` suffix);
-- the argument is one seed of one particle: `seed.timestamps`,
-  `seed.last_timestamp`, `seed.days()`, `seed.cells(t)` (CELLS.json),
-  `seed.locations(t)` (LOCATIONS.json);
+- the argument is one seed of one particle;
 - it returns one number; the pipeline takes the median and SD across seeds;
 - a seed that raises or returns NaN/inf is skipped; a particle that fails on
   every seed is dropped.
+
+**Reuse your own analysis code.** If you already have code that reads ARCADE
+output, call it from a metric with the raw file paths instead of learning a new
+API: `seed.last_timestamp` (the final snapshot), `seed.timestamps` (all
+snapshots), `seed.cells_file(t)` and `seed.locations_file(t)` (the CELLS.json and
+LOCATIONS.json paths at snapshot `t`), and `seed.folder`. For example, with your
+own `my_analysis.py`:
+
+```python
+from my_analysis import tumor_count
+
+def final_tumor_count(seed):
+    return tumor_count(seed.cells_file(seed.last_timestamp))
+```
+
+Add the module under *Analysis code* (*Add file…* for a `.py` file, *Add
+folder…* for a package). Export copies it into the run directory next to
+`custom_metrics.py`, so the import also works on the cluster without installing
+anything there. A module in the same folder as the custom metrics file imports
+without being added, but only modules added under *Analysis code* are copied.
+Reload and *Test on sample output…* re-import them, so edits take effect.
+
+Without existing code, use the parsed data: `seed.cells(t)` (list of cell dicts:
+`"id"`, `"pop"`, `"state"`, `"volume"`, ...), `seed.locations(t)` (list of
+location dicts: `"coordinate"`, `"ids"`) and `seed.days()` (snapshot times in
+days).
 
 *Test on sample output…* runs the functions on an existing ARCADE output folder
 before you start a run. The targets in the screenshots are illustrative.

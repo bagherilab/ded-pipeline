@@ -11,10 +11,16 @@ across seeds) and ``m_std`` (SD across seeds), matching the built-in
 aggregation in ``analyze.save_aggregated_results.SimulationMetrics``.
 An exception or a non-finite return for a seed makes that seed's value NaN;
 the particle's value is NaN if every seed is NaN.
+
+A metric may call the user's own analysis code: ``SeedView.cells_file`` and
+``SeedView.locations_file`` give the raw ARCADE file paths, and the folder of the
+custom metrics file (plus the parent of each ``code_paths`` entry) is put on
+``sys.path``, so modules next to it import as usual.
 """
 
 from __future__ import annotations
 
+import importlib
 import inspect
 import json
 import logging
@@ -95,15 +101,26 @@ class SeedView:
             raise ValueError(f"seed {self.seed} has no complete snapshots in {self.folder}")
         return self.timestamps[-1]
 
+    def _path(self, kind: str, timestamp: str) -> Path:
+        if timestamp not in self._files:
+            raise KeyError(
+                f"seed {self.seed} has no snapshot at timestamp {timestamp!r}; "
+                f"available: {self.timestamps}"
+            )
+        return self._files[timestamp][kind]
+
+    def cells_file(self, timestamp: str) -> Path:
+        """Path of this seed's ``CELLS.json`` at ``timestamp`` (for your own code)."""
+        return self._path("CELLS", timestamp)
+
+    def locations_file(self, timestamp: str) -> Path:
+        """Path of this seed's ``LOCATIONS.json`` at ``timestamp`` (for your own code)."""
+        return self._path("LOCATIONS", timestamp)
+
     def _load(self, kind: str, timestamp: str) -> list[dict[str, Any]]:
         key = (kind, timestamp)
         if key not in self._cache:
-            if timestamp not in self._files:
-                raise KeyError(
-                    f"seed {self.seed} has no snapshot at timestamp {timestamp!r}; "
-                    f"available: {self.timestamps}"
-                )
-            with open(self._files[timestamp][kind]) as fh:
+            with open(self._path(kind, timestamp)) as fh:
                 self._cache[key] = json.load(fh)
         return self._cache[key]
 
@@ -211,8 +228,47 @@ def _format_exception(exc: BaseException, filename: str) -> str:
     return summary + _user_frame_hint(exc.__traceback__, filename)
 
 
-def load_custom_metrics(path: Path) -> dict[str, Callable[["SeedView"], float]]:
+def _code_search_dirs(path: Path, code_paths: Sequence[Path | str]) -> list[Path]:
+    """Folders to put on ``sys.path``: the custom file's own, then each code path's parent."""
+    dirs = [path.resolve().parent]
+    for code in code_paths:
+        parent = Path(code).expanduser().resolve().parent
+        if parent not in dirs:
+            dirs.append(parent)
+    return dirs
+
+
+def _forget_user_modules(code_paths: Sequence[Path | str]) -> None:
+    """Drop already-imported modules that live in ``code_paths``, so edits take effect
+    on the next load (the GUI's Reload and Test). The package itself is never dropped."""
+    roots = [Path(c).expanduser().resolve() for c in code_paths]
+    if not roots:
+        return
+    for name, module in list(sys.modules.items()):
+        if name == "inverse_design" or name.startswith("inverse_design."):
+            continue
+        file = getattr(module, "__file__", None)
+        if not file:
+            continue
+        try:
+            resolved = Path(file).resolve()
+        except (OSError, RuntimeError):
+            continue
+        if any(resolved == root or root in resolved.parents for root in roots):
+            del sys.modules[name]
+
+
+def load_custom_metrics(
+    path: Path, code_paths: Sequence[Path | str] = ()
+) -> dict[str, Callable[["SeedView"], float]]:
     """Import ``path`` and return its metric functions by name.
+
+    The folder of ``path`` and the parent folder of each ``code_paths`` entry (the
+    user's own .py files or packages) are prepended to ``sys.path`` and stay there,
+    so the file can ``import`` them, also inside a metric call. In an exported run
+    directory the analysis code sits next to ``custom_metrics.py``, so no
+    ``code_paths`` are needed there. Modules from ``code_paths`` are re-imported
+    on every call.
 
     Raise ValueError (message shown in the GUI) on import/syntax errors or when
     no metric function is found, or when a name collides with a built-in.
@@ -236,6 +292,12 @@ def load_custom_metrics(path: Path) -> dict[str, Callable[["SeedView"], float]]:
     except SyntaxError as exc:
         where = f" (line {exc.lineno})" if exc.lineno else ""
         raise ValueError(f"Syntax error in {path.name}{where}: {exc.msg}") from exc
+
+    for folder in reversed(_code_search_dirs(path, code_paths)):
+        if str(folder) not in sys.path:
+            sys.path.insert(0, str(folder))
+    _forget_user_modules(code_paths)
+    importlib.invalidate_caches()  # files created since the last import become visible
 
     module_name = _MODULE_PREFIX + uuid.uuid4().hex
     module = types.ModuleType(module_name)
@@ -283,20 +345,9 @@ How this file is used
 ---------------------
 * Every top-level function below whose name does not start with "_" and that
   takes ONE argument is a metric. The function name becomes the metric name.
-* The argument, ``seed``, gives access to ONE seed (replicate) of ONE simulated
-  parameter set:
-      seed.seed                 seed number (int)
-      seed.timestamps           snapshot times as strings, ascending
-                                (ARCADE ticks = minutes, e.g. "000000", "000720")
-      seed.last_timestamp       the final snapshot, same as seed.timestamps[-1]
-      seed.days(timestamps)     snapshot times converted to days (all if omitted)
-      seed.cells(t)             list of cell dicts at snapshot t (CELLS.json):
-                                "id", "state", "volume", "age", "cycles", ...
-      seed.locations(t)         list of location dicts at snapshot t
-                                (LOCATIONS.json): "coordinate" [u, v, w, z], "ids"
-  Treat the returned lists as read-only; they are shared between metrics.
-* Return a single number. The calibration takes the median across seeds as
-  the metric (column ``name``) and the SD across seeds as ``name_std``.
+* The argument, ``seed``, is ONE seed (replicate) of ONE simulated parameter
+  set. Return a single number. The calibration takes the median across seeds
+  as the metric (column ``name``) and the SD across seeds as ``name_std``.
   If the function raises or returns NaN/inf for a seed, that seed is ignored;
   if it fails for every seed, the parameter set is dropped as invalid.
 * Names must not clash with built-in metrics (doub_time, symmetry, ...) and
@@ -304,15 +355,51 @@ How this file is used
 * In the GUI, use "Test on sample output" to run these functions on an
   existing ARCADE output folder before starting a run.
 
+Use your own analysis code
+--------------------------
+You do not have to learn a new API. ``seed`` gives the raw ARCADE output files,
+so a metric can hand them to code you already have:
+      seed.timestamps           snapshot times as strings, ascending
+                                (ARCADE ticks = minutes, e.g. "000000", "000720")
+      seed.last_timestamp       the final snapshot, same as seed.timestamps[-1]
+      seed.cells_file(t)        path of the CELLS.json file at snapshot t
+      seed.locations_file(t)    path of the LOCATIONS.json file at snapshot t
+      seed.folder               the folder holding every seed's files
+      seed.seed                 seed number (int)
+Put your module (a .py file or a package folder) under "Analysis code" in the
+GUI: it is copied into the run directory next to this file, so the import also
+works on the cluster. Example (``my_analysis.py`` with your ``tumor_count``):
+
+    from my_analysis import tumor_count
+
+    def final_tumor_count(seed):
+        return tumor_count(seed.cells_file(seed.last_timestamp))
+
+Or use the parsed data
+----------------------
+      seed.cells(t)             list of cell dicts at snapshot t (CELLS.json):
+                                "id", "pop", "state", "volume", "age", ...
+      seed.locations(t)         list of location dicts at snapshot t
+                                (LOCATIONS.json): "coordinate" [u, v, w, z], "ids"
+      seed.days(timestamps)     snapshot times converted to days (all if omitted)
+  Treat the returned lists as read-only; they are shared between metrics.
+
 Example goal: "tumor size asymptotes between 1 and 2 mm diameter in
-simulations without angiogenesis". Two metrics express it:
+simulations without angiogenesis". Two metrics below express it:
     final_diameter_mm       target e.g. 1.5   (size at the end)
     late_growth_mm_per_day  target 0          (no growth late on = plateau)
 """
 
+import json
 import math
 
 from inverse_design.gui.metric_helpers import colony_diameter_um, count_state, n_cells, slope
+
+
+def final_cell_count(seed):
+    """Cells at the last snapshot, read from the raw file as your own code would."""
+    with open(seed.cells_file(seed.last_timestamp)) as fh:
+        return len(json.load(fh))
 
 
 def final_diameter_mm(seed):
@@ -346,8 +433,8 @@ def late_growth_mm_per_day(seed):
 
 
 def write_custom_metrics_template(path: Path) -> None:
-    """Write a commented example file (final colony diameter in mm and the
-    late-time diameter slope in mm/day) that users edit.
+    """Write a commented example file (final cell count from the raw file, final
+    colony diameter in mm and the late-time diameter slope in mm/day) that users edit.
 
     Overwrites an existing file; parent directories are created.
     """
@@ -423,14 +510,16 @@ def _aggregate(values: Sequence[float]) -> tuple[float, float]:
     return float(np.median(finite)), float(np.std(finite))
 
 
-def test_custom_metrics(sim_folder: Path, custom_file: Path) -> list[MetricTestResult]:
+def test_custom_metrics(
+    sim_folder: Path, custom_file: Path, code_paths: Sequence[Path | str] = ()
+) -> list[MetricTestResult]:
     """Run every custom metric on every seed of ``sim_folder`` (GUI "Test" button).
 
     Errors inside a metric function are reported in ``MetricTestResult.errors``
     and never raised. ValueError is raised only for a missing folder, a folder
     without ARCADE output files, or a custom file that cannot be loaded.
     """
-    metrics = load_custom_metrics(custom_file)
+    metrics = load_custom_metrics(custom_file, code_paths)
     seeds = iter_seed_views(sim_folder)
     if not seeds:
         raise ValueError(

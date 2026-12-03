@@ -209,7 +209,9 @@ template values.
 
 **Screen 2: target metrics.** Tick built-in metrics (doubling time, colony
 growth, symmetry, ...) or write your own in `custom_metrics.py`, and enter a
-target for each.
+target for each. A custom metric can call analysis code you already have: it gets
+the raw ARCADE file paths, and the modules you add under *Analysis code* are copied
+into the run directory ([docs/gui.md](docs/gui.md#screen-2--target-metrics)).
 
 ![Screen 2: target metrics](docs/img/gui_screen2.png)
 
@@ -220,7 +222,7 @@ optionally the Slurm fields, then *Export run directory* and *Dry run*.
 
 The run directory holds `run_spec.json`, `template.xml`, a copy of the JAR,
 `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, a `README.txt` and, if you
-use custom metrics, `custom_metrics.py`. Every field, the rules for custom
+use custom metrics, `custom_metrics.py` and your analysis code. Every field, the rules for custom
 metrics, and the files each step writes: [docs/gui.md](docs/gui.md).
 
 ### Steps 5–8 on the cluster: run
