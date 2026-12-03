@@ -141,7 +141,12 @@ plan.
 after you copy it to a cluster. The optional *Slurm cluster* fields (account,
 partition, time limits, memory per CPU, environment setup) go into `env.sh`,
 `slurm_run.sh` and `slurm_array.sh`; leave them empty to edit those files on the
-cluster instead.
+cluster instead. *Environment setup* is prefilled with the Hyak setup of
+[docs/cluster.md](cluster.md): `module load conda coenv/jdk/17.0.8` and
+`conda activate /gscratch/<group>/<user>/ded_env`, with `<group>` taken from
+Account and `<user>` from your login name; it follows Account until you edit it.
+Without it, `env.sh` activates no Python and `run.sh` stops with
+`python not found` and the fix.
 
 ## Run the exported directory on this computer
 

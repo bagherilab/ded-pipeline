@@ -171,6 +171,23 @@ def _copy_analysis_code(src: Path, dest: Path) -> None:
         shutil.copyfile(src, dest)
 
 
+_FIX_ENV = (
+    "Activate the Python environment that has inverse_design installed: on a cluster, "
+    f"put its lines in {ENV_FILENAME} (see README.txt) and run 'source {ENV_FILENAME}'; "
+    "on this computer, use 'poetry run' or activate the venv."
+)
+_PYTHON_CHECK = (
+    "# Fail early, with the fix, when no suitable Python is active.\n"
+    "command -v python >/dev/null || {\n"
+    f'    echo "python not found. {_FIX_ENV}" >&2; exit 2; }}\n'
+    "python -c 'import sys; sys.exit(sys.version_info < (3, 11))' || {\n"
+    f'    echo "$(python -V 2>&1) is too old (3.11 or newer needed). {_FIX_ENV}" >&2; exit 2; }}\n'
+    'python -c "import inverse_design" 2>/dev/null || {\n'
+    '    echo "inverse_design is not installed in $(command -v python). '
+    f'{_FIX_ENV}" >&2; exit 2; }}\n'
+)
+
+
 def _run_script() -> str:
     return (
         "#!/usr/bin/env bash\n"
@@ -179,7 +196,8 @@ def _run_script() -> str:
         f"# (on a cluster: source {ENV_FILENAME}).\n"
         "set -euo pipefail\n"
         'HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
-        "# exec: Python replaces this shell, so a SIGTERM sent to it reaches the runner.\n"
+        + _PYTHON_CHECK
+        + "# exec: Python replaces this shell, so a SIGTERM sent to it reaches the runner.\n"
         'exec python -m inverse_design.gui.run "$HERE/run_spec.json" "$@"\n'
     )
 
@@ -193,6 +211,7 @@ def _env_script(cluster: ClusterSettings) -> str:
             "# Not set in the GUI: replace these examples with your cluster's commands.\n"
             "# module load conda coenv/jdk/17.0.8          (Hyak; use your cluster's modules)\n"
             "# conda activate /path/to/ded_env              (or: source /path/to/venv/bin/activate)\n"
+            f'echo "{ENV_FILENAME} loads no Java or Python yet: edit it (see README.txt)." >&2\n'
         )
     return (
         "# Cluster environment for this run directory.\n"
@@ -219,6 +238,7 @@ _ENV_CHECK = (
     f"source ./{ENV_FILENAME}\n"
     "set -euo pipefail\n"
     'command -v java >/dev/null || { echo "java not found: fix env.sh" >&2; exit 2; }\n'
+    'command -v python >/dev/null || { echo "python not found: fix env.sh" >&2; exit 2; }\n'
     'python -c "import inverse_design" 2>/dev/null || '
     '{ echo "inverse_design not importable: fix env.sh" >&2; exit 2; }\n'
 )

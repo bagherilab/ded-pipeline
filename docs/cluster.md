@@ -71,9 +71,11 @@ Hyak:
 | Time limit, one job | `1-00:00:00` (a whole calibration; resubmit to continue) |
 | Time limit, one array task | `04:00:00` (one ARCADE simulation) |
 | Memory per CPU | `4G` |
-| Environment setup | `module load conda coenv/jdk/17.0.8`<br>`conda activate /gscratch/<group>/<user>/ded_env` |
+| Environment setup | `module load conda coenv/jdk/17.0.8`<br>`conda activate /gscratch/<group>/<user>/ded_env` (prefilled: `<group>` follows Account, `<user>` is your login name) |
 
-If you leave them empty, edit `env.sh` (the environment lines) and the
+Environment setup is prefilled for the Hyak layout of step 1; check that the path
+is where you created `ded_env`. The GUI warns while it is empty or still holds
+`<group>`/`<user>`. If you leave a field empty, edit `env.sh` (the environment lines) and the
 `##SBATCH --account` / `##SBATCH --partition` lines of `slurm_run.sh` and
 `slurm_array.sh` on the cluster (remove one `#`).
 
@@ -181,7 +183,7 @@ warning (node failure, `kill -9`) cannot update it and keeps saying `running`;
 |---|---|
 | Running | `squeue -u $USER` lists the job; mode A's log grows: `tail -f slurm_logs/ded_run_<jobid>.out` |
 | Finished | `run_status.txt` says `finished`; `arcade_outputs/final_particles.csv`, `final_candidates.csv` and `final_summary.png` exist (they are written last); mode A's log ends with the summary table (ESS, each metric's target, median and weighted median) and candidate 1's metrics |
-| Failed | `run_status.txt` says `failed: <reason>`; `sacct -j <jobid>` shows `FAILED`; the log ends with `error: ...` (an error in `env.sh` stops the job before `run.sh` starts, so only the log shows it). `java not found` or `inverse_design not importable` means `env.sh` needs fixing |
+| Failed | `run_status.txt` says `failed: <reason>`; `sacct -j <jobid>` shows `FAILED`; the log ends with `error: ...` (an error in `env.sh` stops the job before `run.sh` starts, so only the log shows it). `java not found`, `python not found` or `inverse_design not importable` means `env.sh` needs fixing |
 | Some simulations failed | not an error: the log warns `Simulation input_<i> did not finish` and those particles count as invalid; the run stops only when none of a generation's simulations is valid, pointing to `arcade_outputs/simulation_run.log` |
 | Mode B, one task | `slurm_logs/ded_arcade_<jobid>_<task>.out` ends with `iter_<g>/input_<i>: done` (or `skipped` when it had already finished) |
 
