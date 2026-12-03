@@ -105,8 +105,14 @@ CLUSTER_NOTE = (
     "README.txt in the folder lists every step."
 )
 SLURM_NOTE = (
-    "Written into env.sh, slurm_run.sh and slurm_array.sh; leave a field empty to fill it in "
-    "on the cluster. env.sh must load Java 11+ and the Python environment of inverse_design."
+    "Written into env.sh and the Slurm scripts; leave a field empty to fill it in on the "
+    "cluster. sbatch slurm_run.sh runs every generation over several nodes of 'CPUs per "
+    "node' CPUs each. env.sh must load Java 11+ and the Python environment of inverse_design."
+)
+TOTAL_CPUS_NOTE = (
+    "How many CPUs one generation uses at once, in node jobs of 'CPUs per node' CPUs "
+    "(left). More CPUs finish a generation sooner but wait longer in the queue; on Hyak, "
+    "hyakalloc shows your account's free CPUs."
 )
 ENV_PLACEHOLDER = (
     "e.g. (Hyak)\nmodule load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
@@ -160,7 +166,8 @@ DED_DEFAULTS_NOTE = (
     "Each generation simulates 'Particles per generation' parameter sets, each with every "
     "seed of Screen 1. The defaults are the paper's ARCADE calibration (1024 particles, "
     "5 generations: gen-0 to gen-4); fewer particles finish sooner but fit less closely. "
-    "Set CPUs to the cores of one cluster node."
+    "On a cluster, 'CPUs per node' is the CPUs one node job uses (32 on Hyak's 40-core "
+    "nodes); on this computer, the simulations run at a time."
 )
 REQUIRED_NOTE = "Fields marked * are required; boxes marked (optional) can keep their defaults."
 
@@ -1249,7 +1256,7 @@ class ArcadeSetupWindow(QMainWindow):
             ("min_samples_leaf", self.leaf_spin),
             ("subsample_ratio", self.subsample_spin),
             ("random_state", self.random_state_spin),
-            ("CPUs (n_cpu)", self.cpu_spin),
+            ("CPUs per node (n_cpu)", self.cpu_spin),
             ("Random-forest type", self.rf_combo),
         ):
             form.addRow(label, widget)
@@ -1288,7 +1295,8 @@ class ArcadeSetupWindow(QMainWindow):
         grid.addWidget(self.copy_jar_check, 3, 0, 1, 3)
         layout_note = QLabel(
             "Export writes run_spec.json, template.xml, the JAR (if copied), custom_metrics.py "
-            "and your analysis code (if used), run.sh, env.sh, slurm_run.sh, slurm_array.sh and README.txt; copy the "
+            "and your analysis code (if used), run.sh, env.sh, slurm_run.sh, slurm_array.sh, "
+            "slurm_one_node.sh and README.txt; copy the "
             "whole folder to the cluster. The run fills the two subfolders."
         )
         layout_note.setWordWrap(True)
@@ -1311,6 +1319,18 @@ class ArcadeSetupWindow(QMainWindow):
         )
         self.partition_edit = QLineEdit(defaults.partition)
         self.partition_edit.setPlaceholderText("e.g. compute")
+        self.total_cpus_spin = QSpinBox()
+        self.total_cpus_spin.setRange(1, 1_000_000)
+        self.total_cpus_spin.setValue(defaults.total_cpus)
+        self.total_cpus_spin.setToolTip(TOTAL_CPUS_NOTE)
+        self.total_cpus_spin.valueChanged.connect(self._update_node_count)
+        self.total_cpus_spin.valueChanged.connect(self.refresh_validation)
+        self.cpu_spin.valueChanged.connect(self._update_node_count)
+        self.node_count_label = QLabel()
+        self.node_count_label.setStyleSheet("color: #555;")
+        total_row = QHBoxLayout()
+        total_row.addWidget(self.total_cpus_spin)
+        total_row.addWidget(self.node_count_label, 1)
         self.job_time_edit = QLineEdit(defaults.job_time)
         self.task_time_edit = QLineEdit(defaults.task_time)
         self.mem_edit = QLineEdit(defaults.mem_per_cpu)
@@ -1328,15 +1348,24 @@ class ArcadeSetupWindow(QMainWindow):
             ("Account", self.account_edit),
             ("Cluster folder (/gscratch/<account>/…)", self.cluster_user_edit),
             ("Partition", self.partition_edit),
-            ("Time limit, one job (slurm_run.sh)", self.job_time_edit),
-            ("Time limit, one array task", self.task_time_edit),
+            ("Total CPUs at once", total_row),
+            ("Time limit, one node job", self.task_time_edit),
+            ("Time limit, one-node run (slurm_one_node.sh)", self.job_time_edit),
             ("Memory per CPU", self.mem_edit),
             ("Environment setup (env.sh)", self.env_edit),
         ):
             form.addRow(label, widget)
             if isinstance(widget, QLineEdit):
                 widget.textChanged.connect(self.refresh_validation)
+        self._update_node_count()
         return box
+
+    def _update_node_count(self, *_args) -> None:
+        per_node = self.cpu_spin.value()
+        nodes = ClusterSettings(total_cpus=self.total_cpus_spin.value()).n_nodes(per_node)
+        self.node_count_label.setText(
+            f"= up to {nodes} node{'s' if nodes != 1 else ''} x {per_node} CPUs per generation"
+        )
 
     def _follow_cluster_fields(self, *_args) -> None:
         """Keep the prefilled env.sh path in step with Account and Cluster folder until
@@ -1352,6 +1381,7 @@ class ArcadeSetupWindow(QMainWindow):
             user=self.cluster_user_edit.text().strip(),
             partition=self.partition_edit.text().strip(),
             env_setup=self.env_edit.toPlainText().strip(),
+            total_cpus=self.total_cpus_spin.value(),
             job_time=self.job_time_edit.text().strip(),
             task_time=self.task_time_edit.text().strip(),
             mem_per_cpu=self.mem_edit.text().strip(),
@@ -1363,6 +1393,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.cluster_user_edit.setText(cluster.user)
         self.partition_edit.setText(cluster.partition)
         self.env_edit.setPlainText(cluster.env_setup)
+        self.total_cpus_spin.setValue(int(cluster.total_cpus))
         self.job_time_edit.setText(cluster.job_time)
         self.task_time_edit.setText(cluster.task_time)
         self.mem_edit.setText(cluster.mem_per_cpu)

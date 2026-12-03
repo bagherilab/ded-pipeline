@@ -7,7 +7,7 @@ editing JSON or Python. The work has two stages:
 
 | Stage | Tool | What it does | What you get |
 |---|---|---|---|
-| 1. Set up | GUI (`python -m inverse_design.gui`) | collects the ARCADE template, perturbed parameters, target metrics and DED hyperparameters | a run directory: `run_spec.json`, `template.xml`, the ARCADE JAR, `custom_metrics.py` and your analysis code (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt` |
+| 1. Set up | GUI (`python -m inverse_design.gui`) | collects the ARCADE template, perturbed parameters, target metrics and DED hyperparameters | a run directory: `run_spec.json`, `template.xml`, the ARCADE JAR, `custom_metrics.py` and your analysis code (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `slurm_one_node.sh`, `README.txt` |
 | 2. Run | `run.sh` (the DED driver) | every generation: write ARCADE inputs → run ARCADE → compute metrics → random-forest weights → perturb into the next generation; resumes after an interruption | `arcade_outputs/final_particles.csv`, `final_candidates.csv` and `final_summary.png` |
 
 The GUI does not run ARCADE itself: a calibration is thousands of simulations
@@ -25,7 +25,7 @@ Paths below are relative to the exported run directory; `g` is the generation
 
 | Step | Reads | Writes |
 |---|---|---|
-| GUI export | your template, the JAR, `custom_metrics.py` and your analysis code (if any), the Slurm fields | `run_spec.json`, `template.xml`, a copy of the JAR, `custom_metrics.py` and your analysis code (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt`, `slurm_logs/` |
+| GUI export | your template, the JAR, `custom_metrics.py` and your analysis code (if any), the Slurm fields | `run_spec.json`, `template.xml`, a copy of the JAR, `custom_metrics.py` and your analysis code (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `slurm_one_node.sh`, `README.txt`, `slurm_logs/` |
 | Start of `run.sh` | `run_spec.json` | `arcade_outputs/run_spec_used.json`, `targets.json`, `param_columns.json`, `run_status.txt` (updated at every step until the run ends) |
 | Sample generation `g` | `run_spec.json` (ranges); for `g ≥ 1` also the parameters and weights of generation `g−1` | `arcade_inputs/iter_g/parameter_log.csv`, `lineage.csv` (`g ≥ 1`) |
 | Write inputs | `template.xml`, `parameter_log.csv` | `arcade_inputs/iter_g/inputs/input_i.xml` |
@@ -35,10 +35,11 @@ Paths below are relative to the exported run directory; `g` is the generation
 | After the last generation | the last generation's tables and weights | `arcade_outputs/final_particles.csv`, `final_candidates.csv`, `final_summary.png` |
 
 Every step first checks whether its output already exists, so re-running `run.sh`
-after an interruption resumes where it stopped. With the Slurm array option,
-`run.sh --prepare-only` does the steps before *Run ARCADE* and stops; the array
-runs ARCADE, writing to the same `arcade_outputs/iter_g/inputs/input_i/` folders;
-the next `--prepare-only` picks up from *Metrics*. Results stay on the cluster
+after an interruption resumes where it stopped. On Slurm, `sbatch slurm_run.sh`
+splits each generation: a step job does every step except *Run ARCADE* (as
+`run.sh --prepare-only`), node jobs run ARCADE on several nodes at once, writing
+to the same `arcade_outputs/iter_g/inputs/input_i/` folders, and the next step job
+picks up from *Metrics*. Results stay on the cluster
 until you copy `arcade_outputs/` (or only the three final files) back.
 
 ```bash
@@ -129,8 +130,9 @@ before you start a run. The targets in the screenshots are illustrative.
 
 These optional settings control the DED search, not a single simulation:
 particles per generation, number of generations, random-forest settings
-(`n_trees`, `min_samples_leaf`), `random_state`, and `n_cpu` (ARCADE simulations
-run in parallel; set it to the cores of one cluster node). The defaults are the
+(`n_trees`, `min_samples_leaf`), `random_state`, and *CPUs per node* (`n_cpu`:
+the ARCADE simulations one node job runs at once, 32 on Hyak; on your computer,
+the simulations run at once). The defaults are the
 paper's ARCADE calibration; fewer particles finish sooner but fit less closely
 (the README's worked example uses 128 to finish in about 36 minutes). Choose a run directory and click *Export run directory*; *Dry run*
 then checks the exported directory (Java, JAR, template, metrics) and shows the
@@ -139,9 +141,10 @@ plan.
 *Copy the ARCADE JAR into the run directory* (on by default) puts the JAR next to
 `run_spec.json` and stores a relative `jar_path`, so the folder runs unchanged
 after you copy it to a cluster. The optional *Slurm cluster* fields (account,
-partition, time limits, memory per CPU, environment setup) go into `env.sh`,
-`slurm_run.sh` and `slurm_array.sh`; leave them empty to edit those files on the
-cluster instead. *Environment setup* is prefilled with the Hyak setup of
+partition, total CPUs at once, time limits, memory per CPU, environment setup) go
+into `env.sh` and the Slurm scripts; leave them empty to edit those files on the
+cluster instead. *Total CPUs at once* is how many CPUs a generation uses, in node
+jobs of *CPUs per node* CPUs; the field shows the resulting number of nodes. *Environment setup* is prefilled with the Hyak setup of
 [docs/cluster.md](cluster.md): `module load coenv/jdk/17.0.8`,
 `command -v conda >/dev/null || module load conda` (Lmod refuses to load conda
 when it is already active, and `sbatch` passes your shell's environment on) and
