@@ -39,7 +39,7 @@ jobs:
           key: venv-${{ runner.os }}-${{ github.repository }}-${{ hashFiles('**/poetry.lock') }}
 
       - name: Install dependencies (including dev)
-        run: poetry install --no-interaction --no-ansi --with dev
+        run: poetry install --no-interaction --no-ansi --with dev --all-extras
 
       - name: Ruff
         run: poetry run ruff check src tests
@@ -71,7 +71,7 @@ jobs:
           key: venv-${{ runner.os }}-${{ github.repository }}-${{ hashFiles('**/poetry.lock') }}
 
       - name: Install dependencies (including dev)
-        run: poetry install --no-interaction --no-ansi --with dev
+        run: poetry install --no-interaction --no-ansi --with dev --all-extras
 
       - name: System libraries for the PySide6 GUI tests
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
@@ -112,7 +112,7 @@ jobs:
           key: venv-${{ runner.os }}-${{ github.repository }}-${{ hashFiles('**/poetry.lock') }}
 
       - name: Install dependencies (including dev)
-        run: poetry install --no-interaction --no-ansi --with dev
+        run: poetry install --no-interaction --no-ansi --with dev --all-extras
 
       - name: Upgrade the venv's pip
         # pip is not in poetry.lock: the venv gets whatever pip virtualenv seeds,

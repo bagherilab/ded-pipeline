@@ -7,8 +7,23 @@ from pathlib import Path
 from typing import Union, Optional
 import logging
 from urllib.parse import urlparse
-import boto3
-from botocore.exceptions import ClientError
+
+try:
+    import boto3
+    from botocore.exceptions import ClientError
+except ImportError:  # optional: only s3:// paths need boto3 (the "s3" extra)
+
+    class ClientError(Exception):
+        """Stands in for botocore's ClientError when boto3 is not installed."""
+
+    class _MissingBoto3:  # pylint: disable=too-few-public-methods
+        def __getattr__(self, name):
+            raise ImportError(
+                "s3:// paths need boto3: pip install 'inverse-design[s3]' "
+                "(or poetry install --all-extras)"
+            )
+
+    boto3 = _MissingBoto3()
 import tempfile
 import xml.etree.ElementTree as ET
 import zipfile

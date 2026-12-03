@@ -42,7 +42,7 @@ the next `--prepare-only` picks up from *Metrics*. Results stay on the cluster
 until you copy `arcade_outputs/` (or only the three final files) back.
 
 ```bash
-poetry install                             # includes PySide6 (Python < 3.15)
+poetry install --all-extras                # includes PySide6 (Python < 3.15)
 poetry run python -m inverse_design.gui
 # or start with a template loaded, e.g. the one used in the paper:
 poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_combined_v3.xml

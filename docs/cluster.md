@@ -43,7 +43,9 @@ nodes can read (on Hyak `/gscratch`, not `/tmp`). Any Python >= 3.11 and
 Java >= 11 work (Hyak's module is Java 17, as in the paper's runs). Install inside
 a short compute job: on a Hyak login node the same `pip install` takes hours on
 `/gscratch`; in a compute job `conda create` takes about 7 minutes and
-`pip install` about 2.
+`pip install` about 2. A plain `pip install` gets only what a run needs; the GUI,
+paper-analysis and S3 packages are extras (`gui`, `analysis`, `s3`), for example
+`pip install -e './ded-pipeline[analysis]'`.
 
 ```bash
 ssh <user>@klone.hyak.uw.edu
