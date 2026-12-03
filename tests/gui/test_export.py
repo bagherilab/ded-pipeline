@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -68,6 +70,7 @@ def _spec(custom: Path | None = None, **kwargs):
         hyperparameters=Hyperparameters(n_particles=16, n_generations=2),
         paths=RunPaths("in", "out"),
         custom_metrics_file=custom,
+        analysis_code=kwargs.pop("analysis_code", ()),
     )
 
 
@@ -378,3 +381,75 @@ def test_slurm_run_script_runs_run_sh(tmp_path, template_writer):
     assert res.stdout.strip().endswith("run_spec.json --n-cpu 3")
     res = subprocess.run(["bash", script], capture_output=True, text=True, cwd=tmp_path, env=env)
     assert res.returncode == 2 and "Submit from the run directory" in res.stderr
+
+
+def _analysis_code(tmp_path: Path) -> tuple[Path, Path]:
+    module = tmp_path / "lab" / "lab_tools.py"
+    package = tmp_path / "lab" / "lab_pkg"
+    package.mkdir(parents=True)
+    module.write_text("def count(path):\n    return 1.0\n")
+    (package / "__init__.py").write_text("X = 1\n")
+    (package / "__pycache__").mkdir()
+    (package / "__pycache__" / "junk.pyc").write_bytes(b"0")
+    return module, package
+
+
+def test_export_copies_analysis_code(tmp_path, template_writer):
+    custom = _custom_file(tmp_path)
+    module, package = _analysis_code(tmp_path)
+    spec = _spec(custom, analysis_code=[module, package])
+    assert spec.validate() == []
+    run_dir = tmp_path / "run"
+    spec_path = export.export_run(spec, run_dir, SAMPLE, custom)
+
+    assert (run_dir / "lab_tools.py").read_text() == module.read_text()
+    assert (run_dir / "lab_pkg" / "__init__.py").read_text() == "X = 1\n"
+    assert not (run_dir / "lab_pkg" / "__pycache__").exists()
+    loaded = export.load_run(spec_path)
+    assert loaded.analysis_code == ["lab_tools.py", "lab_pkg"]
+    assert loaded.resolve("lab_pkg") == (run_dir / "lab_pkg").resolve()
+    readme = (run_dir / "README.txt").read_text()
+    assert "lab_tools.py" in readme and "lab_pkg" in readme
+
+    # Re-exporting the loaded run in place keeps the copies.
+    export.export_run(
+        loaded, run_dir, run_dir / TEMPLATE_FILENAME, run_dir / CUSTOM_METRICS_FILENAME
+    )
+    assert (run_dir / "lab_pkg" / "__init__.py").read_text() == "X = 1\n"
+
+
+def test_analysis_code_problems(tmp_path, template_writer):
+    custom = _custom_file(tmp_path)
+    module, _ = _analysis_code(tmp_path)
+    assert _spec(None, analysis_code=[module]).validate() == [
+        "Analysis code is set but no custom metrics file uses it."
+    ]
+    twin = tmp_path / "other" / "lab_tools.py"
+    twin.parent.mkdir()
+    twin.write_text("")
+    assert any(
+        "different file or folder names" in p
+        for p in _spec(custom, analysis_code=[module, twin]).validate()
+    )
+
+    run_dir = tmp_path / "run"
+    with pytest.raises(export.ExportError, match="not found"):
+        export.export_run(
+            _spec(custom, analysis_code=[tmp_path / "missing.py"]), run_dir, SAMPLE, custom
+        )
+    data = tmp_path / "table.csv"
+    data.write_text("a\n")
+    with pytest.raises(export.ExportError, match=".py file or a folder"):
+        export.export_run(_spec(custom, analysis_code=[data]), run_dir, SAMPLE, custom)
+    clash = tmp_path / "clash" / "in"  # the run's input subfolder is called "in"
+    clash.mkdir(parents=True)
+    with pytest.raises(export.ExportError, match="overwrite"):
+        export.export_run(_spec(custom, analysis_code=[clash]), run_dir, SAMPLE, custom)
+
+
+def test_spec_without_analysis_code_loads_empty(tmp_path, template_writer):
+    spec_path = export.export_run(_spec(), tmp_path / "run", SAMPLE)
+    data = json.loads(spec_path.read_text())
+    data.pop("analysis_code")
+    spec_path.write_text(json.dumps(data))
+    assert export.load_run(spec_path).analysis_code == []

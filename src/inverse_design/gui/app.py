@@ -77,9 +77,12 @@ SMALL_BUTTON_STYLE = "min-height: 0px; padding: 2px 10px;"
 INVALID_BG = QColor("#f6d3d3")
 CUSTOM_HELP = (
     "A custom metrics file is a plain Python file with one function per metric. Each "
-    "function receives ONE seed of one particle (a SeedView with .timestamps, "
-    ".cells(ts), .locations(ts), .days()) and returns a float. The pipeline takes the "
-    "median across seeds (column <name>) and the SD across seeds (column <name>_std)."
+    "function receives ONE seed of one particle and returns a float; the pipeline takes "
+    "the median (column <name>) and the SD (column <name>_std) across seeds. To reuse "
+    "your own analysis code, pass it the raw files: seed.cells_file(t), "
+    "seed.locations_file(t), seed.last_timestamp. Add the modules it imports under "
+    "Analysis code: they are copied into the run directory. New from template… shows "
+    "examples."
 )
 CLUSTER_NOTE = (
     "run.sh runs every generation until final_particles.csv, final_candidates.csv and "
@@ -270,14 +273,19 @@ class CustomMetricTestWorker(QThread):
     succeeded = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, sim_folder: Path, custom_file: Path) -> None:
+    def __init__(
+        self, sim_folder: Path, custom_file: Path, code_paths: Sequence[Path] = ()
+    ) -> None:
         super().__init__()
         self.sim_folder = sim_folder
         self.custom_file = custom_file
+        self.code_paths = list(code_paths)
 
     def run(self) -> None:
         try:
-            results = metrics_plugin.test_custom_metrics(self.sim_folder, self.custom_file)
+            results = metrics_plugin.test_custom_metrics(
+                self.sim_folder, self.custom_file, self.code_paths
+            )
             self.succeeded.emit(results)
         except Exception:
             self.failed.emit(traceback.format_exc())
@@ -351,6 +359,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.seed_start = 0
         self.custom_file: Optional[Path] = None
         self.custom_error: Optional[str] = None
+        self.analysis_code: list[Path] = []
         self.hidden_hyper = Hyperparameters()  # keeps fields the form does not show
         self.test_worker: Optional[CustomMetricTestWorker] = None
         self.last_export: Optional[Path] = None
@@ -873,6 +882,24 @@ class ArcadeSetupWindow(QMainWindow):
             button.clicked.connect(handler)
             file_row.addWidget(button)
         custom_layout.addLayout(file_row)
+        code_row = QHBoxLayout()
+        code_row.addWidget(QLabel("Analysis code"))
+        self.code_edit = QLineEdit()
+        self.code_edit.setReadOnly(True)
+        self.code_edit.setPlaceholderText(
+            "optional — your own .py files or package folders that the custom metrics import"
+        )
+        code_row.addWidget(self.code_edit, 1)
+        for text, handler in (
+            ("Add file…", self.add_code_file),
+            ("Add folder…", self.add_code_folder),
+            ("Clear", self.clear_analysis_code),
+        ):
+            button = QPushButton(text)
+            button.setStyleSheet(SMALL_BUTTON_STYLE)
+            button.clicked.connect(handler)
+            code_row.addWidget(button)
+        custom_layout.addLayout(code_row)
         help_label = QLabel(CUSTOM_HELP)
         help_label.setWordWrap(True)
         custom_layout.addWidget(help_label)
@@ -951,13 +978,41 @@ class ArcadeSetupWindow(QMainWindow):
         self.custom_status.setText("No custom metrics file.")
         self._refresh_metric_count()
 
+    def add_code_file(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, "Analysis code (.py files)", "", PY_FILTER)
+        self.set_analysis_code(self.analysis_code + [Path(p) for p in paths])
+
+    def add_code_folder(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Analysis code (a package folder)")
+        if folder:
+            self.set_analysis_code(self.analysis_code + [Path(folder)])
+
+    def clear_analysis_code(self) -> None:
+        self.set_analysis_code([])
+
+    def set_analysis_code(self, paths: Sequence[Path]) -> None:
+        """Show the analysis code paths and reload the custom file so imports resolve."""
+        unique: list[Path] = []
+        for path in paths:
+            resolved = Path(path).expanduser().resolve()
+            if resolved not in unique:
+                unique.append(resolved)
+        self.analysis_code = unique
+        text = "; ".join(str(p) for p in unique)
+        self.code_edit.setText(text)
+        self.code_edit.setToolTip(text.replace("; ", "\n"))
+        if self.custom_file is not None:
+            self.load_custom_file(self.custom_file)
+        else:
+            self.refresh_validation()
+
     def load_custom_file(self, path: Path) -> bool:
         path = Path(path).expanduser().resolve()
         self.custom_file = path
         self.custom_edit.setText(str(path))
         self.custom_edit.setToolTip(str(path))
         try:
-            functions = metrics_plugin.load_custom_metrics(path)
+            functions = metrics_plugin.load_custom_metrics(path, self.analysis_code)
         except Exception as exc:
             self.custom_error = str(exc)
             self.custom_status.setStyleSheet("color: #b00020;")
@@ -990,7 +1045,7 @@ class ArcadeSetupWindow(QMainWindow):
         assert self.custom_file is not None
         self.test_button.setEnabled(False)
         self.test_status.setText(f"Testing on {folder.name}…")
-        worker = CustomMetricTestWorker(folder, self.custom_file)
+        worker = CustomMetricTestWorker(folder, self.custom_file, self.analysis_code)
         worker.succeeded.connect(lambda results: self._metric_test_done(folder, results))
         worker.failed.connect(self._metric_test_failed)
         worker.finished.connect(lambda: self.test_button.setEnabled(True))
@@ -1161,7 +1216,7 @@ class ArcadeSetupWindow(QMainWindow):
         grid.addWidget(self.copy_jar_check, 3, 0, 1, 3)
         layout_note = QLabel(
             "Export writes run_spec.json, template.xml, the JAR (if copied), custom_metrics.py "
-            "(if used), run.sh, env.sh, slurm_run.sh, slurm_array.sh and README.txt; copy the "
+            "and your analysis code (if used), run.sh, env.sh, slurm_run.sh, slurm_array.sh and README.txt; copy the "
             "whole folder to the cluster. The run fills the two subfolders."
         )
         layout_note.setWordWrap(True)
@@ -1309,6 +1364,7 @@ class ArcadeSetupWindow(QMainWindow):
             paths=RunPaths(input_dir=in_dir, output_dir=out_dir),
             custom_metrics_file=self.custom_file,
             cluster=self.cluster_settings(),
+            analysis_code=self.analysis_code,
         )
         for problem in spec.validate():
             if problem not in problems:
@@ -1421,6 +1477,8 @@ class ArcadeSetupWindow(QMainWindow):
             bool(spec.jar_path) and not Path(spec.jar_path).is_absolute()
         )
         missing = self.apply_parameters(spec.parameters)
+        self.analysis_code = [p for p in map(spec.resolve, spec.analysis_code) if p is not None]
+        self.code_edit.setText("; ".join(str(p) for p in self.analysis_code))
         custom_path = spec.resolve(spec.custom_metrics_file)
         if custom_path is not None:
             self.load_custom_file(custom_path)

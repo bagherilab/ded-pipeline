@@ -205,6 +205,9 @@ class RunSpec:
     hyperparameters: Hyperparameters = field(default_factory=Hyperparameters)
     paths: RunPaths = field(default_factory=RunPaths)
     custom_metrics_file: Optional[str] = None  # usually CUSTOM_METRICS_FILENAME
+    # The user's own Python files/packages the custom metrics import; copied next to
+    # custom_metrics.py on export (then stored as names relative to the run dir).
+    analysis_code: list[str] = field(default_factory=list)
     cluster: ClusterSettings = field(default_factory=ClusterSettings)
     model: Literal["arcade"] = "arcade"
     version: int = SPEC_VERSION
@@ -232,6 +235,11 @@ class RunSpec:
                 problems.append(f"{p.label}: min ({p.min}) must be below max ({p.max}).")
         if any(m.source == "custom" for m in self.metrics) and not self.custom_metrics_file:
             problems.append("Custom metrics are selected but no custom metrics file is set.")
+        if self.analysis_code and not self.custom_metrics_file:
+            problems.append("Analysis code is set but no custom metrics file uses it.")
+        names = [Path(c).name for c in self.analysis_code]
+        if len(set(names)) != len(names):
+            problems.append("Analysis code entries must have different file or folder names.")
         sim = self.simulation
         if sim.seeds < 1:
             problems.append("Seeds per particle must be at least 1.")
@@ -268,6 +276,7 @@ class RunSpec:
             hyperparameters=Hyperparameters(**d.get("hyperparameters", {})),
             paths=RunPaths(**d.get("paths", {})),
             custom_metrics_file=d.get("custom_metrics_file"),
+            analysis_code=list(d.get("analysis_code", [])),
             cluster=ClusterSettings(**d.get("cluster", {})),
             model=d.get("model", "arcade"),
             version=d.get("version", SPEC_VERSION),

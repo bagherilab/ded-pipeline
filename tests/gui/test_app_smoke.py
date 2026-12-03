@@ -205,9 +205,11 @@ def test_custom_metric_test_runs_in_thread(qapp, dialogs, monkeypatch, tmp_path)
         "final_diameter_mm", [1.0, float("nan")], ["seed 1: boom"], 1.0, 0.0
     )
     monkeypatch.setattr(
-        metrics_plugin, "load_custom_metrics", lambda _p: {"final_diameter_mm": lambda s: 1.0}
+        metrics_plugin,
+        "load_custom_metrics",
+        lambda _p, _code=(): {"final_diameter_mm": lambda s: 1.0},
     )
-    monkeypatch.setattr(metrics_plugin, "test_custom_metrics", lambda _f, _c: [result])
+    monkeypatch.setattr(metrics_plugin, "test_custom_metrics", lambda _f, _c, _code=(): [result])
     shown: list = []
     monkeypatch.setattr(gui_app.MetricTestDialog, "exec", lambda self: shown.append(self))
 

@@ -156,11 +156,13 @@ def test_builtin_metrics_list() -> None:
 # --- loading custom files ---------------------------------------------------------------
 
 
-def test_template_loads_two_metrics_with_expected_values(particle: Path, template: Path) -> None:
+def test_template_loads_three_metrics_with_expected_values(particle: Path, template: Path) -> None:
     metrics = mp.load_custom_metrics(template)
     # Imported helpers (colony_diameter_um, slope, ...) are not metrics.
-    assert list(metrics) == ["final_diameter_mm", "late_growth_mm_per_day"]
+    assert list(metrics) == ["final_cell_count", "final_diameter_mm", "late_growth_mm_per_day"]
     seeds = mp.iter_seed_views(particle)
+    # A hexagon of radius r holds 1 + 3 r (r + 1) cells.
+    assert [metrics["final_cell_count"](s) for s in seeds] == [19, 19, 7]
     assert [metrics["final_diameter_mm"](s) for s in seeds] == pytest.approx([0.15, 0.15, 0.09])
     late = [metrics["late_growth_mm_per_day"](s) for s in seeds]
     assert late == pytest.approx([0.12, 0.12, 0.0])
@@ -299,6 +301,8 @@ def test_compute_builtins_and_customs(particle: Path, template: Path) -> None:
 def test_compute_all_customs_when_names_omitted(particle: Path, template: Path) -> None:
     out = mp.compute_particle_metrics(particle, [], template)
     assert set(out) == {
+        "final_cell_count",
+        "final_cell_count_std",
         "final_diameter_mm",
         "final_diameter_mm_std",
         "late_growth_mm_per_day",
@@ -338,3 +342,76 @@ def test_compute_setup_errors(particle: Path, template: Path) -> None:
         mp.compute_particle_metrics(particle, [], template, ["nope"])
     with pytest.raises(ValueError, match="no custom metrics file"):
         mp.compute_particle_metrics(particle, [], None, ["final_diameter_mm"])
+
+
+# --- the user's own analysis code ------------------------------------------------------
+
+
+@pytest.fixture
+def isolated_imports(monkeypatch):
+    """Undo the sys.path entries and user modules a load adds."""
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    before = set(sys.modules)
+    yield
+    for name in set(sys.modules) - before:
+        del sys.modules[name]
+
+
+def test_seed_view_gives_raw_file_paths(particle: Path) -> None:
+    seed = mp.iter_seed_views(particle)[0]
+    cells = seed.cells_file(seed.last_timestamp)
+    locations = seed.locations_file(seed.last_timestamp)
+    assert cells == particle / "gui_test_0000_001440.CELLS.json"
+    assert locations == particle / "gui_test_0000_001440.LOCATIONS.json"
+    assert json.loads(cells.read_text()) == seed.cells(seed.last_timestamp)
+    with pytest.raises(KeyError, match="no snapshot"):
+        seed.cells_file("999999")
+
+
+def test_custom_file_imports_a_module_next_to_it(
+    particle: Path, tmp_path: Path, isolated_imports
+) -> None:
+    folder = tmp_path / "next_to"
+    folder.mkdir()
+    (folder / "lab_next_to.py").write_text(
+        "import json\n"
+        "def count(path):\n"
+        "    with open(path) as fh:\n"
+        "        return len(json.load(fh))\n"
+    )
+    custom = _write(
+        folder,
+        "from lab_next_to import count\n"
+        "def final_count(seed):\n"
+        "    return count(seed.cells_file(seed.last_timestamp))\n",
+    )
+    results = mp.test_custom_metrics(particle, custom)
+    assert results[0].per_seed == [19, 19, 7]
+
+
+def test_code_paths_put_a_package_elsewhere_on_sys_path(
+    particle: Path, tmp_path: Path, isolated_imports
+) -> None:
+    package = tmp_path / "elsewhere" / "lab_pkg"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("SCALE = 2\n")
+    custom = _write(
+        tmp_path,
+        "import lab_pkg\n"
+        "def doubled_count(seed):\n"
+        "    return lab_pkg.SCALE * len(seed.cells(seed.last_timestamp))\n",
+    )
+    with pytest.raises(ValueError, match="lab_pkg"):
+        mp.load_custom_metrics(custom)
+    results = mp.test_custom_metrics(particle, custom, [package])
+    assert results[0].per_seed == [38, 38, 14]
+
+
+def test_code_paths_are_reimported_after_an_edit(tmp_path: Path, isolated_imports) -> None:
+    module = tmp_path / "code" / "lab_edit.py"
+    module.parent.mkdir()
+    module.write_text("VALUE = 1\n")
+    custom = _write(tmp_path, "import lab_edit\ndef value(seed):\n    return lab_edit.VALUE\n")
+    assert mp.load_custom_metrics(custom, [module])["value"](None) == 1
+    module.write_text("VALUE = 22\n")  # another size: a same-second edit keeps the .pyc
+    assert mp.load_custom_metrics(custom, [module])["value"](None) == 22
