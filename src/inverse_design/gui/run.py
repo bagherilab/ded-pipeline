@@ -44,9 +44,9 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 import numpy as np
-import pandas as pd
 
 from inverse_design.gui import _runner_core as core
+from inverse_design.gui._lazy import LazyModule
 from inverse_design.gui import constraints as constraints_mod
 from inverse_design.gui._runner_core import (
     GuiRunLayout,
@@ -58,6 +58,7 @@ from inverse_design.gui.candidates import FINAL_CANDIDATES_CSV, METHOD_WEIGHT, f
 from inverse_design.gui.spec import SPEC_FILENAME, RunSpec, load_spec
 
 logger = logging.getLogger("inverse_design.gui.run")
+pd = LazyModule("pandas")  # loaded on first use: --dry-run does not need it
 
 FINAL_SUMMARY_PNG = "final_summary.png"
 
