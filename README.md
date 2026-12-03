@@ -152,9 +152,19 @@ java -Djava.awt.headless=true -cp src/inverse_design/models/arcade-logging-necro
 
 The checksum is
 `3ee991cc9eadea59d4af52d0489bf4c388ccb2828f944e37a4b6e65a3a7a859f`. If `curl`
-fails with `403`, Zenodo has throttled your network; download the archive from the
-record page in a browser instead. Java 8 or older stops with
-`UnsupportedClassVersionError`: the JAR needs Java 11 or newer.
+fails with `403`, Zenodo has blocked your network (its page says "unusual traffic
+from your network"); a browser on the same network is usually blocked too. Download
+the same JAR from this repository's
+[release `arcade-jar-v1.0`](https://github.com/bagherilab/ded-pipeline/releases/tag/arcade-jar-v1.0)
+instead, then run the same checksum and `--help` check:
+
+```bash
+curl -fL -o src/inverse_design/models/arcade-logging-necrotic.jar \
+    https://github.com/bagherilab/ded-pipeline/releases/download/arcade-jar-v1.0/arcade-logging-necrotic.jar
+```
+
+Java 8 or older stops with `UnsupportedClassVersionError`: the JAR needs Java 11
+or newer.
 
 ARCADE source: <https://github.com/bagherilab/ARCADE>.
 
