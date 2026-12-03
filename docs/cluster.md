@@ -16,7 +16,7 @@ Your computer                              Cluster (your own account)
                                               run.sh loops over every generation:
                                               inputs -> ARCADE -> metrics
                                               -> RF weights -> next inputs -> ...
-        +<-------------------------------- 4. two result files when done
+        +<-------------------------------- 4. three result files when done
 5. you copy back final_particles.csv, final_candidates.csv and final_summary.png
 ```
 
@@ -40,8 +40,10 @@ replace `<user>`, `<group>` (your Slurm account, listed by `hyakalloc`) and the
 
 **1. Install the package on the cluster (once).** Use a filesystem the compute
 nodes can read (on Hyak `/gscratch`, not `/tmp`). Any Python >= 3.11 and
-Java >= 17 work. Install inside a short compute job: on a Hyak login node the
-same `pip install` takes hours on `/gscratch`, in a compute job about 2 minutes.
+Java >= 11 work (Hyak's module is Java 17, as in the paper's runs). Install inside
+a short compute job: on a Hyak login node the same `pip install` takes hours on
+`/gscratch`; in a compute job `conda create` takes about 7 minutes and
+`pip install` about 2.
 
 ```bash
 ssh <user>@klone.hyak.uw.edu
@@ -96,6 +98,9 @@ cd /gscratch/<group>/<user>/runs/my_calibration
 source env.sh                        # loads Java and the Python environment
 bash run.sh --dry-run                # prints the plan; ends with "OK: the setup is runnable."
 ```
+
+On a Hyak login node the dry run takes about 2 minutes, most of it importing
+Python packages from `/gscratch`.
 
 **5. Submit.** Choose one mode; both resume from finished simulations.
 

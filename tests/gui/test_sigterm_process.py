@@ -27,6 +27,7 @@ SAMPLE = (
 
 # Stands in for ARCADE: records its pid, then runs until killed.
 FAKE_JAVA = """#!/usr/bin/env bash
+if [ "$1" = "-version" ]; then echo 'openjdk version "17.0.8"' >&2; exit 0; fi
 echo $$ > "$FAKE_JAVA_DIR/java_$$.pid"
 exec sleep 300
 """

@@ -79,7 +79,7 @@ jobs:
       - name: Pytest
         env:
           QT_QPA_PLATFORM: offscreen
-        run: poetry run pytest tests/ -q
+        run: poetry run pytest tests/ -q --cov-report=term-missing
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5

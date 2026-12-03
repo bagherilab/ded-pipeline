@@ -116,7 +116,10 @@ def test_run_script_and_readme(tmp_path, template_writer):
     assert os.access(script, os.X_OK)
     assert "\nexec python -m inverse_design.gui.run " in script.read_text()
     readme = (run_dir / "README.txt").read_text()
-    assert export.run_command(run_dir.resolve()) in readme
+    # README.txt travels to the cluster, so it must not hold this computer's paths.
+    assert str(tmp_path) not in readme
+    assert "bash run.sh --dry-run" in readme
+    assert "final_candidates.csv" in readme
     assert "random-forest weights" in readme
     assert "not a calibrated posterior" in readme
     assert not (run_dir / CUSTOM_METRICS_FILENAME).exists()
@@ -273,8 +276,8 @@ def test_invalid_spec_and_missing_files(tmp_path, template_writer):
 
 
 def test_run_command_quotes_spaces():
-    assert export.run_command(Path("/r")) == "python -m inverse_design.gui.run /r/run_spec.json"
-    assert '"/my runs/x/run_spec.json"' in export.run_command(Path("/my runs/x"))
+    assert export.run_command(Path("/r")) == "bash /r/run.sh"
+    assert export.run_command(Path("/my runs/x")) == 'bash "/my runs/x/run.sh"'
 
 
 def test_copy_jar_makes_run_dir_portable(tmp_path, template_writer):

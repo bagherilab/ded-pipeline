@@ -69,12 +69,11 @@ class RunDirConflict(ExportError):
 
 
 def run_command(run_dir: Path) -> str:
-    """Shell command that runs an exported run directory."""
-    spec_path = Path(run_dir) / SPEC_FILENAME
-    text = str(spec_path)
+    """Shell command that runs an exported run directory (needs the Python environment)."""
+    text = str(Path(run_dir) / RUN_SCRIPT_FILENAME)
     if any(ch.isspace() for ch in text):
         text = f'"{text}"'
-    return f"python -m inverse_design.gui.run {text}"
+    return f"bash {text}"
 
 
 def build_spec(
@@ -177,7 +176,7 @@ def _env_script(cluster: ClusterSettings) -> str:
         "# Cluster environment for this run directory.\n"
         f"# {SLURM_RUN_FILENAME} and {SLURM_ARRAY_FILENAME} source it before calling Python.\n"
         f"# In a login shell, run 'source {ENV_FILENAME}' before 'bash run.sh --dry-run' or\n"
-        "# 'bash run.sh --prepare-only'. It must put Java 17 or newer on PATH and activate\n"
+        "# 'bash run.sh --prepare-only'. It must put Java 11 or newer on PATH and activate\n"
         "# the Python environment that has inverse_design installed.\n" + body
     )
 
@@ -333,7 +332,7 @@ def _slurm_array_script(spec: RunSpec) -> str:
     )
 
 
-def _readme(spec: RunSpec, run_dir: Path) -> str:
+def _readme(spec: RunSpec) -> str:
     hp = spec.hyperparameters
     sim = spec.simulation
     custom = (
@@ -368,13 +367,16 @@ def _readme(spec: RunSpec, run_dir: Path) -> str:
         f"  {ENV_FILENAME:<18} cluster: loads Java and the Python environment\n"
         f"  {SLURM_RUN_FILENAME:<18} cluster mode A: the whole calibration in one Slurm job\n"
         f"  {SLURM_ARRAY_FILENAME:<18} cluster mode B: one ARCADE simulation per array task\n\n"
-        "Run on this computer\n"
-        f"  {run_command(run_dir)}\n"
-        f"  (or: bash {RUN_SCRIPT_FILENAME}; add --dry-run to only check the setup)\n\n"
+        "Run on this computer (from inside this folder, with the Python environment that\n"
+        "has inverse_design installed activated)\n"
+        f"  bash {RUN_SCRIPT_FILENAME} --dry-run    check the setup and print the plan\n"
+        f"  bash {RUN_SCRIPT_FILENAME}              run every generation (re-running resumes)\n"
+        "  With Poetry instead of an activated environment:\n"
+        f'  poetry -C <repository> run bash "$PWD/{RUN_SCRIPT_FILENAME}" --dry-run\n\n'
         "Each generation run.sh writes the ARCADE inputs, runs ARCADE, computes the target\n"
         "metrics, weights the particles with a random forest and perturbs them into the\n"
         "next generation. Re-running it skips finished simulations and generations.\n"
-        "The command needs Python with inverse_design installed and Java 17+ for ARCADE.\n\n"
+        "ARCADE needs Java 11 or newer on PATH (the paper's runs used Java 17).\n\n"
         "Run on a Slurm cluster (docs/cluster.md in the repository has every command)\n"
         "  1. Copy this folder:  rsync -av <this folder>/ <user>@<cluster>:<path>/<run name>/\n"
         "                        (<path> must exist on the cluster: mkdir -p <path>)\n"
@@ -479,7 +481,7 @@ def export_run(
         if executable:
             script.chmod(script.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     (run_dir / "slurm_logs").mkdir(exist_ok=True)
-    (run_dir / README_FILENAME).write_text(_readme(out, run_dir))
+    (run_dir / README_FILENAME).write_text(_readme(out))
     return spec_path
 
 

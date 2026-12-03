@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Optional, Sequence
 
-from inverse_design.gui._runner_core import GuiRunLayout, find_java
+from inverse_design.gui._runner_core import GuiRunLayout, java_problem
 from inverse_design.gui.spec import SPEC_FILENAME, load_spec
 from inverse_design.rf.shard_support import sim_is_complete
 
@@ -33,8 +33,9 @@ def run_one(spec_path: Path, generation: int, index: int) -> str:
     sim_dir = layout.sim_dir(generation, index)
     if sim_is_complete(sim_dir, xml):
         return "skipped"
-    if find_java() is None:
-        raise RuntimeError("Java was not found on PATH; ARCADE needs Java 17 or newer.")
+    problem = java_problem()
+    if problem is not None:
+        raise RuntimeError(problem)
     jar = spec.resolve(spec.jar_path)
     if jar is None or not jar.is_file():
         raise FileNotFoundError(f"ARCADE JAR not found: {jar}")

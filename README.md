@@ -43,7 +43,7 @@ Python package keeps the name `inverse_design`.
 
 - [Workflow at a glance](#workflow-at-a-glance)
 - [Installation](#installation)
-- [Example: set up an ARCADE calibration in the GUI](#example-set-up-an-arcade-calibration-in-the-gui)
+- [Example: one calibration from start to finish](#example-one-calibration-from-start-to-finish)
 - [Run on a Slurm cluster](#run-on-a-slurm-cluster)
 - [Command-line pipeline](#command-line-pipeline)
 - [Reproduce the paper](#reproduce-the-paper)
@@ -53,10 +53,18 @@ Python package keeps the name `inverse_design`.
 
 ## Workflow at a glance
 
-Calibrating ARCADE with the GUI takes nine steps: steps 1–4 on your computer,
-steps 5–8 on a Slurm cluster, step 9 back on your computer.
+[![80-second walkthrough of the worked example: inputs, GUI, the run folder, cluster run, generations converging, the output files, final candidates against the targets](docs/img/ded_demo.gif)](docs/img/ded_demo.mp4)
 
-1. **Install** the package and download the ARCADE JAR on your computer
+*The [worked example](#example-one-calibration-from-start-to-finish) in 80
+seconds (click for the sharper MP4).*
+
+Calibrating ARCADE with the GUI takes nine steps in three places. Only the run
+directory (step 4) goes to the cluster, and only the three result files (step 8)
+come back.
+
+**On your computer: set up (steps 1–4)**
+
+1. **Install** the package and download the ARCADE JAR
    ([Installation](#installation)).
 2. **Pick** an ARCADE XML template, the model setup every simulation starts from
    (the paper's templates are in `src/inverse_design/sample_inputs/`).
@@ -64,9 +72,12 @@ steps 5–8 on a Slurm cluster, step 9 back on your computer.
    template and the JAR, tick the parameters to perturb and set their prior
    ranges, choose the target metrics and their values, and set the number of
    particles and generations
-   ([Example](#example-set-up-an-arcade-calibration-in-the-gui)).
+   ([Example](#example-one-calibration-from-start-to-finish)).
 4. **Export** the run directory: the template, a copy of the JAR, the run
    specification and the Slurm scripts in one folder.
+
+**On the Slurm cluster: run (steps 5–8)**
+
 5. **Install** the package on the cluster (once per cluster;
    [Run on a Slurm cluster](#run-on-a-slurm-cluster)).
 6. **Copy** the run directory to the cluster and **check** it with
@@ -77,6 +88,9 @@ steps 5–8 on a Slurm cluster, step 9 back on your computer.
 8. **Collect** `final_candidates.csv`, `final_particles.csv` and
    `final_summary.png` from `arcade_outputs/` once `run_status.txt` says
    `finished`.
+
+**Back on your computer: choose (step 9)**
+
 9. **Choose** a parameter set from `final_candidates.csv`. The last generation
    usually holds several separate regions of parameter space that fit the
    targets about equally well (equifinality). As in the paper, the run locates
@@ -87,14 +101,25 @@ steps 5–8 on a Slurm cluster, step 9 back on your computer.
 
 ## Installation
 
-Python 3.11 or newer and [Poetry](https://python-poetry.org/); Java 17 or newer to
-run ARCADE.
+Python 3.11 or newer and [Poetry](https://python-poetry.org/); Java 11 or newer to
+run ARCADE (the paper's runs used Java 17).
 
 ```bash
 git clone https://github.com/bagherilab/ded-pipeline.git
 cd ded-pipeline
+python3 --version         # 3.11 or newer? If not, see below
 poetry install            # includes the GUI (PySide6)
 poetry run pytest -q      # optional check
+```
+
+If `python3` is older than 3.11, `poetry install` stops with
+`Current Python version (3.10...) is not allowed by the project` (sometimes with a
+dependency-solver error about `pillow` instead). Create the project's environment
+with a newer Python first; Poetry keeps it in `.venv` and uses it:
+
+```bash
+rm -rf .venv && python3.11 -m venv .venv    # any Python 3.11 to 3.14
+poetry install
 ```
 
 ### ARCADE JAR
@@ -104,17 +129,41 @@ build archived in v1.0 of the Zenodo record
 ([10.5281/zenodo.19963226](https://doi.org/10.5281/zenodo.19963226)):
 
 ```bash
-curl -L -o inverse_design_paper_v1.0.tar.gz \
+curl -fL -o inverse_design_paper_v1.0.tar.gz \
     "https://zenodo.org/records/19963226/files/inverse_design_paper_v1.0.tar.gz?download=1"
 tar -xzf inverse_design_paper_v1.0.tar.gz --strip-components=1 \
     -C src/inverse_design inverse_design_paper_v1.0/models/arcade-logging-necrotic.jar
+sha256sum src/inverse_design/models/arcade-logging-necrotic.jar   # macOS: shasum -a 256
 java -Djava.awt.headless=true -cp src/inverse_design/models/arcade-logging-necrotic.jar \
     arcade.core.ARCADE --help
 ```
 
+The checksum is
+`3ee991cc9eadea59d4af52d0489bf4c388ccb2828f944e37a4b6e65a3a7a859f`. If `curl`
+fails with `403`, Zenodo has throttled your network; download the archive from the
+record page in a browser instead. Java 8 or older stops with
+`UnsupportedClassVersionError`: the JAR needs Java 11 or newer.
+
 ARCADE source: <https://github.com/bagherilab/ARCADE>.
 
-## Example: set up an ARCADE calibration in the GUI
+## Example: one calibration from start to finish
+
+A worked example with known generating parameters, run on UW Hyak. The target
+metrics are the medians of simulations at the sample template's own values of
+three parameters (the generating values); the calibration does not see those
+values and has to find them again. Each part
+below matches one place of the [workflow](#workflow-at-a-glance); the video above
+shows the same run.
+
+| | |
+|---|---|
+| Input | `sample_combined_v3.xml`, the ARCADE JAR |
+| Parameters (prior range; generating value) | `SYNTHESIS_DURATION_MU` (400–900; 637), `CELL_VOLUME_MU` (1500–3000; 2250), `MIGRATORY_THRESHOLD_MU` (2–20; 10) |
+| Targets | `doub_time` 43.2 h, `colony_growth` 28.4 µm/day, `symmetry` 0.90 |
+| DED settings | 128 particles x 5 generations, 3 seeds per particle, 7-day simulations: 1,920 ARCADE runs |
+| Output | `final_candidates.csv`, `final_particles.csv`, `final_summary.png` |
+
+### Steps 1–4 on your computer: set up in the GUI
 
 The GUI turns an ARCADE XML template into a self-contained run directory, without
 editing JSON or Python. It does not run ARCADE: a calibration is thousands of
@@ -126,34 +175,92 @@ poetry run python -m inverse_design.gui
 poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_combined_v3.xml
 ```
 
-**1. Template and parameters.** Pick the XML template and the ARCADE JAR, tick
-the parameters to perturb and set their uniform prior ranges; the rest keep their
+**Screen 1: template and parameters.** Pick the XML template and the ARCADE JAR,
+set 3 seeds per particle, tick the parameters to perturb and set their uniform
+prior ranges (here the filter `_MU` shows the three); the rest keep their
 template values.
 
 ![Screen 1: ARCADE template and parameters](docs/img/gui_screen1.png)
 
-**2. Target metrics.** Tick built-in metrics (doubling time, colony growth,
-symmetry, ...) or write your own in `custom_metrics.py`, and enter a target for
-each.
+**Screen 2: target metrics.** Tick built-in metrics (doubling time, colony
+growth, symmetry, ...) or write your own in `custom_metrics.py`, and enter a
+target for each.
 
 ![Screen 2: target metrics](docs/img/gui_screen2.png)
 
-**3. DED settings and export.** Set particles, generations and random-forest
-settings, optionally the Slurm fields, then *Export run directory* and *Dry run*.
+**Screen 3: DED settings and export.** Set particles, generations and CPUs,
+optionally the Slurm fields, then *Export run directory* and *Dry run*.
 
 ![Screen 3: DED settings and export](docs/img/gui_screen3.png)
 
 The run directory holds `run_spec.json`, `template.xml`, a copy of the JAR,
-`run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh` and a `README.txt`. When the
-run ends, `arcade_outputs/final_particles.csv` holds the last generation's
-particles with their random-forest weights, `final_candidates.csv` one
-representative particle per particle-density maximum, and `final_summary.png`
-weighted histograms. The sampler omits the proposal-density correction, so the weights
-are not calibrated posterior probabilities. The targets in the screenshots are
-illustrative.
+`run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, a `README.txt` and, if you
+use custom metrics, `custom_metrics.py`. Every field, the rules for custom
+metrics, and the files each step writes: [docs/gui.md](docs/gui.md).
 
-Every field, the rules for custom metrics, and the files each step writes:
-[docs/gui.md](docs/gui.md).
+### Steps 5–8 on the cluster: run
+
+With the package installed on the cluster
+([Run on a Slurm cluster](#run-on-a-slurm-cluster)), copy the folder up, check it
+and submit it:
+
+```console
+$ rsync -av my_calibration/ <user>@klone.hyak.uw.edu:/gscratch/<group>/<user>/runs/my_calibration/
+$ ssh <user>@klone.hyak.uw.edu
+$ cd /gscratch/<group>/<user>/runs/my_calibration
+$ source env.sh && bash run.sh --dry-run
+  java          /mmfs1/sw/contrib/coenv-src/jdk/17.0.8/bin/java (Java 17)
+  128 particles x 5 generations = 640 particles, 1920 ARCADE replicates
+OK: the setup is runnable.
+$ sbatch slurm_run.sh
+$ cat arcade_outputs/run_status.txt
+state: running
+detail: iter_2: running 128 of 128 ARCADE simulations (32 at a time)
+```
+
+On 32 CPUs the whole calibration took 36 minutes (about 7 minutes per
+generation). When `run_status.txt` says `state: finished`, the job log
+(`slurm_logs/ded_run_<job>.out`) ends with the comparison:
+
+```text
+  metric               target        median    wtd median
+  doub_time              43.2        43.309        43.001
+  colony_growth          28.4        28.786          28.5
+  symmetry                0.9           0.9           0.9
+```
+
+### Step 9 on your computer: choose a parameter set
+
+Copy the three result files back:
+
+```bash
+rsync -av <user>@klone.hyak.uw.edu:/gscratch/<group>/<user>/runs/my_calibration/arcade_outputs/final_\* ./
+```
+
+`final_candidates.csv` lists one particle per particle-density maximum of the last
+generation, densest first, with its parameters and its metrics:
+
+| candidate | particles nearby | `SYNTHESIS_DURATION_MU` | `CELL_VOLUME_MU` | `MIGRATORY_THRESHOLD_MU` | `doub_time` | `colony_growth` | `symmetry` |
+|---|---|---|---|---|---|---|---|
+| generating value / target | | 637 | 2250 | 10 | 43.2 | 28.4 | 0.90 |
+| **1** | 63 | 682 | 2342 | 9.1 | 42.4 | 29.5 | 0.97 |
+| 2 | 55 | 572 | 2323 | 13.7 | 42.0 | 31.1 | 0.93 |
+| 3 | 6 | 420 | 1597 | 3.6 | 38.2 | 27.7 | 0.90 |
+| 4 | 4 | 526 | 1668 | 12.0 | 40.3 | 27.5 | 0.89 |
+
+Candidate 1 lies within 10 % of every generating value, and its metrics within
+8 % of the targets (the seed-to-seed spread of `colony_growth` alone is about
+8 %).
+Candidate 2 fits about as well with a different `MIGRATORY_THRESHOLD_MU`: the
+metrics barely constrain it, which is the equifinality the paper describes.
+`final_summary.png` shows the weighted last generation, parameters (top, red:
+template value) and metrics (bottom, red: target):
+
+![final_summary.png of the worked example](docs/img/demo_final_summary.png)
+
+`final_particles.csv` holds all 128 particles of the last generation with their
+random-forest weights. The sampler omits the proposal-density correction, so the
+weights are not calibrated posterior probabilities.
 
 ## Run on a Slurm cluster
 

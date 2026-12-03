@@ -86,6 +86,7 @@ def fake(monkeypatch) -> FakeArcade:
     monkeypatch.setattr(metrics_plugin, "compute_particle_metrics", fake.compute)
     monkeypatch.setattr(core, "simulate_particles", fake.simulate)
     monkeypatch.setattr(core, "find_java", lambda: "/usr/bin/java")
+    monkeypatch.setattr(core, "java_version", lambda java: 17)
     monkeypatch.setattr(core, "validate_against_plugins", lambda spec: [])
     return fake
 
@@ -269,7 +270,6 @@ def test_run_one_runs_skips_and_reruns_partial(tmp_path, fake, monkeypatch):
         return True
 
     monkeypatch.setattr(run_simulations, "run_single_simulation", single)
-    monkeypatch.setattr(run_one, "find_java", lambda: "/usr/bin/java")
     run_dir = tmp_path / "run"
     spec_path = make_spec(run_dir, n_generations=1)
     with pytest.raises(FileNotFoundError, match="prepare-only"):
@@ -407,6 +407,53 @@ def test_all_failed_simulations_give_clear_error(tmp_path, fake, monkeypatch):
         gui_run.run(load_spec(spec_path))
     # Nothing was marked as analysed, so a later run retries the metrics.
     assert not (tmp_path / "run" / "arcade_outputs" / "iter_0" / "final_metrics.csv").exists()
+
+
+def test_non_finite_error_names_the_target(tmp_path, fake, monkeypatch):
+    spec_path = make_spec(tmp_path / "run", n_generations=1)
+    monkeypatch.setattr(
+        metrics_plugin,
+        "compute_particle_metrics",
+        lambda *a, **k: {"growth": float("inf"), "spread_std": 0.1},
+    )
+    with pytest.raises(RuntimeError) as err:
+        gui_run.run(load_spec(spec_path))
+    assert "growth 16/16" in str(err.value)
+    assert "spread_std 0/16" in str(err.value)
+
+
+@pytest.mark.parametrize(
+    ("stderr", "major"),
+    [
+        ('openjdk version "11.0.33.1" 2026-11-17', 11),
+        ('openjdk version "17.0.8" 2023-07-18', 17),
+        ('java version "1.8.0_392"', 8),
+        ('openjdk version "21" 2023-09-19', 21),
+        ("something else", None),
+    ],
+)
+def test_java_version_parses_java_dash_version(monkeypatch, stderr, major):
+    import subprocess
+
+    result = subprocess.CompletedProcess([], 0, stdout="", stderr=stderr)
+    monkeypatch.setattr(core.subprocess, "run", lambda *a, **k: result)
+    assert core.java_version("java") == major
+
+
+def test_java_version_of_missing_executable_is_unknown(tmp_path):
+    assert core.java_version(str(tmp_path / "no_java")) is None
+
+
+def test_java_problem_rejects_java_8_and_accepts_11(monkeypatch):
+    monkeypatch.setattr(core, "find_java", lambda: "/opt/java")
+    monkeypatch.setattr(core, "java_version", lambda java: 8)
+    assert "Java 8" in core.java_problem() and "Java 11 or newer" in core.java_problem()
+    monkeypatch.setattr(core, "java_version", lambda java: 11)
+    assert core.java_problem() is None
+    monkeypatch.setattr(core, "java_version", lambda java: None)  # unknown: do not block
+    assert core.java_problem() is None
+    monkeypatch.setattr(core, "find_java", lambda: None)
+    assert "not found" in core.java_problem()
 
 
 def test_box_prior_and_metric_requests():

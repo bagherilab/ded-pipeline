@@ -7,7 +7,7 @@ editing JSON or Python. The work has two stages:
 
 | Stage | Tool | What it does | What you get |
 |---|---|---|---|
-| 1. Set up | GUI (`python -m inverse_design.gui`) | collects the ARCADE template, perturbed parameters, target metrics and DED hyperparameters | a run directory: `run_spec.json`, `template.xml`, the ARCADE JAR, `custom_metrics.py`, `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt` |
+| 1. Set up | GUI (`python -m inverse_design.gui`) | collects the ARCADE template, perturbed parameters, target metrics and DED hyperparameters | a run directory: `run_spec.json`, `template.xml`, the ARCADE JAR, `custom_metrics.py` (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt` |
 | 2. Run | `run.sh` (the DED driver) | every generation: write ARCADE inputs → run ARCADE → compute metrics → random-forest weights → perturb into the next generation; resumes after an interruption | `arcade_outputs/final_particles.csv`, `final_candidates.csv` and `final_summary.png` |
 
 The GUI does not run ARCADE itself: a calibration is thousands of simulations
@@ -25,12 +25,12 @@ Paths below are relative to the exported run directory; `g` is the generation
 
 | Step | Reads | Writes |
 |---|---|---|
-| GUI export | your template, the JAR, `custom_metrics.py`, the Slurm fields | `run_spec.json`, `template.xml`, a copy of the JAR, `custom_metrics.py`, `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt`, `slurm_logs/` |
+| GUI export | your template, the JAR, `custom_metrics.py` (if any), the Slurm fields | `run_spec.json`, `template.xml`, a copy of the JAR, `custom_metrics.py` (only with custom metrics), `run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `README.txt`, `slurm_logs/` |
 | Start of `run.sh` | `run_spec.json` | `arcade_outputs/run_spec_used.json`, `targets.json`, `param_columns.json`, `run_status.txt` (updated at every step until the run ends) |
 | Sample generation `g` | `run_spec.json` (ranges); for `g ≥ 1` also the parameters and weights of generation `g−1` | `arcade_inputs/iter_g/parameter_log.csv`, `lineage.csv` (`g ≥ 1`) |
 | Write inputs | `template.xml`, `parameter_log.csv` | `arcade_inputs/iter_g/inputs/input_i.xml` |
 | Run ARCADE | `input_i.xml`, the JAR | `arcade_outputs/iter_g/inputs/input_i/` (CELLS and LOCATIONS snapshots per seed and time point); log in `arcade_outputs/simulation_run.log` |
-| Metrics | the ARCADE outputs, `custom_metrics.py` | `arcade_outputs/iter_g/all_param_df.csv`, `final_metrics.csv` |
+| Metrics | the ARCADE outputs, `custom_metrics.py` (if any) | `arcade_outputs/iter_g/all_param_df.csv`, `final_metrics.csv` |
 | Weights | `all_param_df.csv`, `final_metrics.csv`, `targets.json` | `arcade_outputs/iter_g/weights.csv`, `ess.json` |
 | After the last generation | the last generation's tables and weights | `arcade_outputs/final_particles.csv`, `final_candidates.csv`, `final_summary.png` |
 
@@ -39,7 +39,7 @@ after an interruption resumes where it stopped. With the Slurm array option,
 `run.sh --prepare-only` does the steps before *Run ARCADE* and stops; the array
 runs ARCADE, writing to the same `arcade_outputs/iter_g/inputs/input_i/` folders;
 the next `--prepare-only` picks up from *Metrics*. Results stay on the cluster
-until you copy `arcade_outputs/` (or only the two final files) back.
+until you copy `arcade_outputs/` (or only the three final files) back.
 
 ```bash
 poetry install                             # includes PySide6 (Python < 3.15)
@@ -47,6 +47,14 @@ poetry run python -m inverse_design.gui
 # or start with a template loaded, e.g. the one used in the paper:
 poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_combined_v3.xml
 ```
+
+**What you must fill in** (marked `*` in the GUI): the XML template, the ARCADE
+JAR, at least one ticked parameter, at least one metric with its target, and the
+run directory. Everything else has a working default: the ARCADE simulation
+settings come from the template, the DED hyperparameters default to the paper's
+ARCADE calibration (1024 particles, 5 generations), and the Slurm fields can be
+filled in on the cluster instead. Boxes marked *(optional)* can be left as they
+are.
 
 ## Screen 1 — ARCADE template & parameters
 
@@ -90,10 +98,12 @@ before you start a run. The targets in the screenshots are illustrative.
 
 ![Screen 3: DED settings and export](img/gui_screen3.png)
 
-These settings control the DED search, not a single simulation: particles per
-generation, number of generations, random-forest settings (`n_trees`,
-`min_samples_leaf`), `random_state`, and `n_cpu` (ARCADE simulations run in
-parallel). Choose a run directory and click *Export run directory*; *Dry run*
+These optional settings control the DED search, not a single simulation:
+particles per generation, number of generations, random-forest settings
+(`n_trees`, `min_samples_leaf`), `random_state`, and `n_cpu` (ARCADE simulations
+run in parallel; set it to the cores of one cluster node). The defaults are the
+paper's ARCADE calibration; fewer particles finish sooner but fit less closely
+(the README's worked example uses 128 to finish in about 36 minutes). Choose a run directory and click *Export run directory*; *Dry run*
 then checks the exported directory (Java, JAR, template, metrics) and shows the
 plan.
 
@@ -107,11 +117,20 @@ cluster instead.
 ## Run the exported directory on this computer
 
 For a small test only. Activate the Python environment with this package
-installed (Java 17+ on `PATH`):
+installed (Java 11+ on `PATH`):
 
 ```bash
 bash run_dir/run.sh --dry-run        # check the setup and print the plan
 bash run_dir/run.sh                  # run every generation; re-running resumes
 ```
+
+With Poetry instead of an activated environment, run them from the repository
+folder as `poetry run bash /path/to/run_dir/run.sh --dry-run`. Without an active
+environment `run.sh` stops with `python: not found`.
+
+Keep a test short but long enough for the colony to grow: with a duration of
+one day `doub_time` is infinite for every particle, and the run stops with
+`none of the ... simulations produced finite target metrics`, listing the
+non-finite count of each target.
 
 To run it on a Slurm cluster, see [cluster.md](cluster.md).

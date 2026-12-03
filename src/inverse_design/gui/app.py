@@ -82,18 +82,14 @@ CUSTOM_HELP = (
     "median across seeds (column <name>) and the SD across seeds (column <name>_std)."
 )
 CLUSTER_NOTE = (
-    "The GUI only writes the run directory; run.sh is the DED driver and runs every "
-    "generation (write inputs, run ARCADE, compute metrics, weight, perturb) until "
-    "final_particles.csv, final_candidates.csv and final_summary.png exist. Re-running it "
-    "resumes. On a Slurm "
-    "cluster, copy the folder there (rsync), then: source env.sh && bash run.sh --dry-run; "
-    "then either sbatch slurm_run.sh (one job), or per generation bash run.sh --prepare-only "
-    "and sbatch the slurm_array.sh line it prints. README.txt in the folder lists the steps."
+    "run.sh runs every generation until final_particles.csv, final_candidates.csv and "
+    "final_summary.png exist; re-running it resumes. On a Slurm cluster, copy the whole "
+    "folder there, then: source env.sh && bash run.sh --dry-run; sbatch slurm_run.sh. "
+    "README.txt in the folder lists every step."
 )
 SLURM_NOTE = (
-    "Written into env.sh, slurm_run.sh and slurm_array.sh of the run directory. Leave a "
-    "field empty to fill it in on the cluster instead. env.sh must load Java 17+ and "
-    "activate the Python environment with inverse_design installed."
+    "Written into env.sh, slurm_run.sh and slurm_array.sh; leave a field empty to fill it in "
+    "on the cluster. env.sh must load Java 11+ and the Python environment of inverse_design."
 )
 ENV_PLACEHOLDER = (
     "e.g. (Hyak)\nmodule load conda coenv/jdk/17.0.8\n"
@@ -104,6 +100,13 @@ DED_NOTE = (
     "tries 'Particles per generation' parameter sets, and every particle runs the ARCADE "
     "settings of Screen 1 (all its seeds)."
 )
+DED_DEFAULTS_NOTE = (
+    "Each generation simulates 'Particles per generation' parameter sets, each with every "
+    "seed of Screen 1. The defaults are the paper's ARCADE calibration (1024 particles, "
+    "5 generations: gen-0 to gen-4); fewer particles finish sooner but fit less closely. "
+    "Set CPUs to the cores of one cluster node."
+)
+REQUIRED_NOTE = "Fields marked * are required; boxes marked (optional) can keep their defaults."
 
 
 def _fmt(value: float) -> str:
@@ -338,7 +341,7 @@ class MetricTestDialog(QDialog):
 class ArcadeSetupWindow(QMainWindow):
     """Three screens: template & parameters, target metrics, run settings & export."""
 
-    DEFAULT_WINDOW_SIZE = (1400, 950)
+    DEFAULT_WINDOW_SIZE = (1280, 880)
     PARAM_COLUMNS = ("Perturb", "Parameter", "Owner", "XML value", "Min", "Max", "XML id = value")
 
     def __init__(self) -> None:
@@ -495,7 +498,7 @@ class ArcadeSetupWindow(QMainWindow):
             STAGE_NAMES[0],
             "Pick an ARCADE XML template. Every numeric parameter in it is listed below; tick "
             "the ones to perturb and set their uniform prior. Unticked parameters stay at the "
-            "template value.",
+            f"template value. {REQUIRED_NOTE}",
         )
         top = QHBoxLayout()
         top.addWidget(self._build_input_box(), 5)
@@ -505,13 +508,17 @@ class ArcadeSetupWindow(QMainWindow):
         layout.addWidget(self._build_param_box(), 1)
         return root
 
+    @staticmethod
+    def _param_box_title(count: int) -> str:
+        return f"Detected parameters ({count}): tick at least one to perturb *"
+
     def _build_input_box(self) -> QGroupBox:
         box = QGroupBox("Input")
         grid = QGridLayout(box)
         grid.setColumnStretch(1, 1)
-        self.template_edit = self._path_row(grid, 0, "ARCADE XML template", self.choose_template)
+        self.template_edit = self._path_row(grid, 0, "ARCADE XML template *", self.choose_template)
         self.template_edit.setReadOnly(True)
-        self.jar_edit = self._path_row(grid, 1, "ARCADE JAR", self.choose_jar)
+        self.jar_edit = self._path_row(grid, 1, "ARCADE JAR *", self.choose_jar)
         self.jar_edit.setPlaceholderText("path to the ARCADE JAR on this computer")
         self.jar_edit.textChanged.connect(self.refresh_validation)
         open_run = QPushButton("Open existing run_spec.json…")
@@ -531,7 +538,7 @@ class ArcadeSetupWindow(QMainWindow):
         return box
 
     def _build_sim_box(self) -> QGroupBox:
-        box = QGroupBox("ARCADE simulation settings (run for every particle)")
+        box = QGroupBox("ARCADE simulation settings (optional: read from the template)")
         grid = QGridLayout(box)
         self.seeds_spin = QSpinBox()
         self.seeds_spin.setRange(1, 10000)
@@ -568,7 +575,7 @@ class ArcadeSetupWindow(QMainWindow):
         return box
 
     def _build_param_box(self) -> QGroupBox:
-        self.param_box = QGroupBox("Detected parameters (0)")
+        self.param_box = QGroupBox(self._param_box_title(0))
         column = QVBoxLayout(self.param_box)
         tools = QHBoxLayout()
         self.filter_edit = QLineEdit()
@@ -591,6 +598,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.param_table = QTableWidget(0, len(self.PARAM_COLUMNS))
         self.param_table.setHorizontalHeaderLabels(self.PARAM_COLUMNS)
         self.param_table.verticalHeader().setVisible(False)
+        self.param_table.verticalHeader().setDefaultSectionSize(24)  # one line per row
         self.param_table.setAlternatingRowColors(True)
         self.param_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.param_table.setMinimumHeight(240)
@@ -753,7 +761,7 @@ class ArcadeSetupWindow(QMainWindow):
                 item.setToolTip(tip)
                 table.setItem(row, col, item)
         table.blockSignals(False)
-        self.param_box.setTitle(f"Detected parameters ({len(self.detected)})")
+        self.param_box.setTitle(self._param_box_title(len(self.detected)))
         self._apply_filter()
         self._refresh_param_count()
 
@@ -836,17 +844,17 @@ class ArcadeSetupWindow(QMainWindow):
             STAGE_NAMES[1],
             "Choose the metrics the calibration matches and their target values. Every metric "
             "is summarized per particle by its median across seeds and its SD across seeds "
-            "(the _std column); tick the statistics to match.",
+            f"(the _std column); tick the statistics to match. {REQUIRED_NOTE}",
         )
-        builtin_box = QGroupBox("Built-in metrics")
+        builtin_box = QGroupBox("Built-in metrics: tick at least one and enter its target *")
         builtin_layout = QVBoxLayout(builtin_box)
         self.builtin_table = MetricTable()
         self.builtin_table.setMinimumHeight(200)
         self.builtin_table.itemChanged.connect(self._refresh_metric_count)
         builtin_layout.addWidget(self.builtin_table)
-        layout.addWidget(builtin_box, 5)
+        layout.addWidget(builtin_box, 1)
 
-        custom_box = QGroupBox("Custom metrics")
+        custom_box = QGroupBox("Custom metrics (optional)")
         custom_layout = QVBoxLayout(custom_box)
         file_row = QHBoxLayout()
         file_row.addWidget(QLabel("Custom metrics file"))
@@ -872,9 +880,10 @@ class ArcadeSetupWindow(QMainWindow):
         self.custom_status.setWordWrap(True)
         custom_layout.addWidget(self.custom_status)
         self.custom_table = MetricTable()
-        self.custom_table.setMinimumHeight(140)
+        self.custom_table.setMinimumHeight(60)
+        self.custom_table.setMaximumHeight(110)  # mostly empty: keep the room for built-ins
         self.custom_table.itemChanged.connect(self._refresh_metric_count)
-        custom_layout.addWidget(self.custom_table, 1)
+        custom_layout.addWidget(self.custom_table)
         test_row = QHBoxLayout()
         self.test_button = QPushButton("Test on sample output…")
         self.test_button.setToolTip(
@@ -888,7 +897,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.metric_count_label = QLabel()
         test_row.addWidget(self.metric_count_label)
         custom_layout.addLayout(test_row)
-        layout.addWidget(custom_box, 3)
+        layout.addWidget(custom_box)
         return root
 
     def _load_builtin_metrics(self) -> None:
@@ -1003,25 +1012,27 @@ class ArcadeSetupWindow(QMainWindow):
     def _build_screen3(self) -> QWidget:
         root, layout = self._content(
             STAGE_NAMES[2],
-            "Set the DED (random-forest-weighted sequential calibration) hyperparameters and "
-            "where to write the run directory. Screen 1 set how ARCADE simulates one parameter "
-            "set; this screen sets how DED searches over parameter sets. The GUI exports the "
-            "run; run.sh then runs every generation.",
+            "Set how DED searches over parameter sets (Screen 1 set how ARCADE simulates one) "
+            f"and where to write the run directory. {REQUIRED_NOTE}",
         )
+        check_box = QGroupBox("Validation")
+        check_layout = QVBoxLayout(check_box)
+        self.validation_list = QListWidget()
+        self.validation_list.setWordWrap(True)
+        self.validation_list.setMinimumHeight(60)
+        self.validation_list.setMaximumHeight(80)
+        check_layout.addWidget(self.validation_list)
+
         top = QHBoxLayout()
-        top.addWidget(self._build_hyper_box(), 1)
+        left = QVBoxLayout()
+        left.addWidget(self._build_hyper_box())
+        left.addWidget(check_box, 1)
+        top.addLayout(left, 1)
         right = QVBoxLayout()
         right.addWidget(self._build_output_box())
         right.addWidget(self._build_cluster_box())
         top.addLayout(right, 2)
         layout.addLayout(top)
-
-        check_box = QGroupBox("Validation")
-        check_layout = QVBoxLayout(check_box)
-        self.validation_list = QListWidget()
-        self.validation_list.setFixedHeight(76)
-        check_layout.addWidget(self.validation_list)
-        layout.addWidget(check_box)
 
         export_box = QGroupBox("Export and run")
         export_layout = QVBoxLayout(export_box)
@@ -1070,11 +1081,9 @@ class ArcadeSetupWindow(QMainWindow):
         return root
 
     def _build_hyper_box(self) -> QGroupBox:
-        box = QGroupBox("DED hyperparameters")
+        box = QGroupBox("DED hyperparameters (optional: the paper's defaults)")
         form = QFormLayout(box)
-        note = QLabel(DED_NOTE)
-        note.setWordWrap(True)
-        form.addRow(note)
+        box.setToolTip(DED_NOTE)
         hp = Hyperparameters()
 
         def spin(value: int, low: int, high: int) -> QSpinBox:
@@ -1117,13 +1126,17 @@ class ArcadeSetupWindow(QMainWindow):
             ("Random-forest type", self.rf_combo),
         ):
             form.addRow(label, widget)
+        defaults_note = QLabel(DED_DEFAULTS_NOTE)
+        defaults_note.setWordWrap(True)
+        defaults_note.setStyleSheet("color: #555;")
+        form.addRow(defaults_note)
         return box
 
     def _build_output_box(self) -> QGroupBox:
         box = QGroupBox("Output")
         grid = QGridLayout(box)
         grid.setColumnStretch(1, 1)
-        self.run_dir_edit = self._path_row(grid, 0, "Run directory", self.choose_run_dir)
+        self.run_dir_edit = self._path_row(grid, 0, "Run directory *", self.choose_run_dir)
         self.run_dir_edit.setPlaceholderText("folder to create, e.g. ~/runs/my_calibration")
         self.run_dir_edit.textChanged.connect(self._update_command)
         self.run_dir_edit.textChanged.connect(self.refresh_validation)
@@ -1132,8 +1145,8 @@ class ArcadeSetupWindow(QMainWindow):
         self.output_dir_edit = QLineEdit(paths.output_dir)
         for row, (label, edit) in enumerate(
             (
-                ("ARCADE input subfolder", self.input_dir_edit),
-                ("ARCADE output subfolder", self.output_dir_edit),
+                ("ARCADE input subfolder (optional)", self.input_dir_edit),
+                ("ARCADE output subfolder (optional)", self.output_dir_edit),
             ),
             start=1,
         ):
@@ -1147,11 +1160,9 @@ class ArcadeSetupWindow(QMainWindow):
         self.copy_jar_check.toggled.connect(self.refresh_validation)
         grid.addWidget(self.copy_jar_check, 3, 0, 1, 3)
         layout_note = QLabel(
-            "The run directory receives run_spec.json, template.xml, the JAR (if copied), "
-            "custom_metrics.py (if used), run.sh, env.sh, slurm_run.sh, slurm_array.sh and "
-            "README.txt. Subfolders are relative to it: inputs get iter_<g>/inputs/input_<i>.xml; "
-            "outputs get ARCADE results plus per-generation final_metrics.csv and "
-            "all_param_df.csv."
+            "Export writes run_spec.json, template.xml, the JAR (if copied), custom_metrics.py "
+            "(if used), run.sh, env.sh, slurm_run.sh, slurm_array.sh and README.txt; copy the "
+            "whole folder to the cluster. The run fills the two subfolders."
         )
         layout_note.setWordWrap(True)
         grid.addWidget(layout_note, 4, 0, 1, 3)
