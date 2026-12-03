@@ -262,22 +262,29 @@ def test_file_dialogs_start_at_the_repository_root(qapp, dialogs, monkeypatch, t
     window.close()
 
 
-def test_env_setup_is_prefilled_and_follows_account(qapp, dialogs, monkeypatch):
-    monkeypatch.setattr(gui_app.getpass, "getuser", lambda: "alice")
+def test_env_setup_is_prefilled_and_follows_account(qapp, dialogs):
     window = gui_app.ArcadeSetupWindow()
     text = window.env_edit.toPlainText()
     assert text == (
-        "module load conda coenv/jdk/17.0.8\nconda activate /gscratch/<group>/alice/ded_env"
+        "module load conda coenv/jdk/17.0.8\nconda activate /gscratch/<group>/<user>/ded_env"
     )
-    assert gui_app.env_setup_warnings(text)  # <group> is still a placeholder
+    assert gui_app.env_setup_warnings(text)  # placeholders until both fields are set
     window.account_edit.setText("cheme")
+    assert window.env_edit.toPlainText().endswith("/gscratch/cheme/<user>/ded_env")
+    window.cluster_user_edit.setText("chiu")  # the folder, not necessarily the login name
     text = window.env_edit.toPlainText()
-    assert text.endswith("/gscratch/cheme/alice/ded_env")
+    assert text.endswith("/gscratch/cheme/chiu/ded_env")
     assert gui_app.env_setup_warnings(text) == []
-    assert window.cluster_settings().env_setup == text
+    settings = window.cluster_settings()
+    assert settings.env_setup == text and settings.user == "chiu"
 
     window.env_edit.setPlainText("source /my/venv/bin/activate")  # edited: no longer follows
     window.account_edit.setText("other")
+    window.cluster_user_edit.setText("someone")
     assert window.env_edit.toPlainText() == "source /my/venv/bin/activate"
     assert gui_app.env_setup_warnings("")[0].startswith("Environment setup is empty")
+
+    window.set_cluster_settings(settings)  # a loaded run restores both fields
+    assert window.cluster_user_edit.text() == "chiu"
+    assert window.env_edit.toPlainText() == text
     window.close()

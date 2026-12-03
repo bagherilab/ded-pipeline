@@ -144,7 +144,9 @@ partition, time limits, memory per CPU, environment setup) go into `env.sh`,
 cluster instead. *Environment setup* is prefilled with the Hyak setup of
 [docs/cluster.md](cluster.md): `module load conda coenv/jdk/17.0.8` and
 `conda activate /gscratch/<group>/<user>/ded_env`, with `<group>` taken from
-Account and `<user>` from your login name; it follows Account until you edit it.
+*Account* and `<user>` from *Cluster folder* (your folder under
+`/gscratch/<group>/`, not always your login name); it follows both until you
+edit it.
 Without it, `env.sh` activates no Python and `run.sh` stops with
 `python not found` and the fix.
 
