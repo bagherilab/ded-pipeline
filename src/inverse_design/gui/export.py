@@ -46,8 +46,9 @@ from inverse_design.gui.spec import (
 
 RUN_SCRIPT_FILENAME = "run.sh"
 ENV_FILENAME = "env.sh"
-SLURM_RUN_FILENAME = "slurm_run.sh"
-SLURM_ARRAY_FILENAME = "slurm_array.sh"
+SLURM_RUN_FILENAME = "slurm_run.sh"  # the default: every generation over several nodes
+SLURM_ARRAY_FILENAME = "slurm_array.sh"  # one node's share of a generation (submitted for you)
+SLURM_ONE_NODE_FILENAME = "slurm_one_node.sh"  # the whole calibration in one job on one node
 README_FILENAME = "README.txt"
 _RESERVED_NAMES = {
     SPEC_FILENAME,
@@ -57,6 +58,7 @@ _RESERVED_NAMES = {
     ENV_FILENAME,
     SLURM_RUN_FILENAME,
     SLURM_ARRAY_FILENAME,
+    SLURM_ONE_NODE_FILENAME,
     README_FILENAME,
 }
 
@@ -216,7 +218,8 @@ def _env_script(cluster: ClusterSettings) -> str:
         )
     return (
         "# Cluster environment for this run directory.\n"
-        f"# {SLURM_RUN_FILENAME} and {SLURM_ARRAY_FILENAME} source it before calling Python.\n"
+        f"# The Slurm scripts ({SLURM_RUN_FILENAME}, {SLURM_ARRAY_FILENAME}, "
+        f"{SLURM_ONE_NODE_FILENAME})\n# source it before calling Python.\n"
         f"# In a login shell, run 'source {ENV_FILENAME}' before 'bash run.sh --dry-run' or\n"
         "# 'bash run.sh --prepare-only'. It must put Java 11 or newer on PATH and activate\n"
         "# the Python environment that has inverse_design installed.\n" + body
@@ -248,12 +251,73 @@ _ENV_CHECK = (
 def _slurm_run_script(spec: RunSpec) -> str:
     cluster = spec.cluster
     n_cpu = spec.hyperparameters.n_cpu
+    n_nodes = cluster.n_nodes(n_cpu)
     return (
         "#!/usr/bin/env bash\n"
-        "# Cluster mode A: the whole calibration (every generation) in ONE Slurm job.\n"
+        "# Runs the whole calibration on Slurm, several nodes at a time:\n"
         "#   cd <run dir> && sbatch slurm_run.sh\n"
-        "# The job runs n_cpu ARCADE simulations at a time. If it hits the time limit, submit\n"
-        "# it again: finished simulations and generations are skipped.\n"
+        "# This step job computes the finished generation's metrics and weights, writes the\n"
+        f"# next generation's ARCADE inputs, and submits them as up to {n_nodes} node jobs\n"
+        f"# ({SLURM_ARRAY_FILENAME}, {n_cpu} CPUs each = {cluster.total_cpus} CPUs at once) "
+        "plus the next\n"
+        "# step, which starts when they end. After the last generation it writes\n"
+        "# final_particles.csv, final_candidates.csv and final_summary.png. Progress:\n"
+        f"#   cat {spec.paths.output_dir}/run_status.txt\n"
+        "# If the chain stops (time limit, scancel, a failed generation), submit this script\n"
+        "# again: finished simulations and generations are skipped.\n"
+        "#\n"
+        "#SBATCH --job-name=ded_step\n"
+        f"#SBATCH --cpus-per-task={n_cpu}\n"
+        f"#SBATCH --mem-per-cpu={cluster.mem_per_cpu}\n"
+        f"#SBATCH --time={cluster.task_time}\n"
+        "#SBATCH --output=slurm_logs/%x_%j.out\n"
+        + _sbatch_site_lines(cluster)
+        + _ENV_CHECK
+        + "command -v sbatch >/dev/null || "
+        '{ echo "sbatch not found: submit this script with sbatch on a Slurm cluster" >&2; '
+        "exit 2; }\n"
+        + "# exec: at a time limit or scancel Slurm sends SIGTERM to this script's process\n"
+        + "# only, so the runner must replace it to record the stop in run_status.txt.\n"
+        + f'exec bash ./{RUN_SCRIPT_FILENAME} --slurm-step --n-cpu "${{SLURM_CPUS_PER_TASK:-{n_cpu}}}"\n'
+    )
+
+
+def _slurm_array_script(spec: RunSpec) -> str:
+    cluster = spec.cluster
+    n_cpu = spec.hyperparameters.n_cpu
+    return (
+        "#!/usr/bin/env bash\n"
+        f"# One node's share of a generation. {SLURM_RUN_FILENAME} submits it for you as an\n"
+        f"# array (one task per node), with the split in "
+        f"{spec.paths.output_dir}/iter_<g>/node_plan.json:\n"
+        f"#   sbatch --array=0-<nodes-1> {SLURM_ARRAY_FILENAME} <generation>\n"
+        f"# Each task runs its simulations {n_cpu} at a time.\n"
+        "#\n"
+        "#SBATCH --job-name=ded_node\n"
+        f"#SBATCH --cpus-per-task={n_cpu}\n"
+        f"#SBATCH --mem-per-cpu={cluster.mem_per_cpu}\n"
+        f"#SBATCH --time={cluster.task_time}\n"
+        "#SBATCH --output=slurm_logs/%x_%A_%a.out\n"
+        + _sbatch_site_lines(cluster)
+        + _ENV_CHECK
+        + ': "${SLURM_ARRAY_TASK_ID:?submitted by slurm_run.sh: sbatch slurm_run.sh}"\n'
+        'GENERATION="${1:?usage: sbatch --array=0-<nodes-1> slurm_array.sh <generation>}"\n'
+        'exec python -m inverse_design.gui.slurm_chain node "$PWD/run_spec.json" \\\n'
+        '    --generation "$GENERATION" --node "$SLURM_ARRAY_TASK_ID" \\\n'
+        f'    --n-cpu "${{SLURM_CPUS_PER_TASK:-{n_cpu}}}"\n'
+    )
+
+
+def _slurm_one_node_script(spec: RunSpec) -> str:
+    cluster = spec.cluster
+    n_cpu = spec.hyperparameters.n_cpu
+    return (
+        "#!/usr/bin/env bash\n"
+        "# The whole calibration (every generation) in ONE Slurm job on one node:\n"
+        f"#   cd <run dir> && sbatch {SLURM_ONE_NODE_FILENAME}\n"
+        f"# Slower than {SLURM_RUN_FILENAME} (several nodes at once) but a single job. It runs\n"
+        f"# {n_cpu} ARCADE simulations at a time. If it hits the time limit, submit it again:\n"
+        "# finished simulations and generations are skipped.\n"
         "#\n"
         "#SBATCH --job-name=ded_run\n"
         f"#SBATCH --cpus-per-task={n_cpu}\n"
@@ -265,113 +329,6 @@ def _slurm_run_script(spec: RunSpec) -> str:
         + "# exec: at a time limit or scancel Slurm sends SIGTERM to this script's process\n"
         + "# only, so the runner must replace it to record the stop in run_status.txt.\n"
         + f'exec bash ./{RUN_SCRIPT_FILENAME} --n-cpu "${{SLURM_CPUS_PER_TASK:-{n_cpu}}}"\n'
-    )
-
-
-def array_ranges(indices: Iterable[int]) -> str:
-    """Slurm ``--array`` list for ``indices``: [1, 2, 3, 7, 9, 10] -> "1-3,7,9-10"."""
-    values = sorted(set(int(i) for i in indices))
-    parts: list[str] = []
-    start = prev = None
-    for v in values:
-        if start is None:
-            start = prev = v
-        elif v == prev + 1:
-            prev = v
-        else:
-            parts.append(f"{start}-{prev}" if prev != start else str(start))
-            start = prev = v
-    if start is not None:
-        parts.append(f"{start}-{prev}" if prev != start else str(start))
-    return ",".join(parts)
-
-
-def slurm_max_array_size() -> Optional[int]:
-    """The cluster's MaxArraySize from ``scontrol show config``; None off-cluster or on error.
-
-    It is set by the cluster administrators, not by the user: array task ids must stay
-    below it.
-    """
-    scontrol = shutil.which("scontrol")
-    if scontrol is None:
-        return None
-    try:
-        out = subprocess.run(
-            [scontrol, "show", "config"], capture_output=True, text=True, timeout=30, check=True
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    match = re.search(r"^\s*MaxArraySize\s*=\s*(\d+)", out, re.MULTILINE)
-    return int(match.group(1)) if match else None
-
-
-def slurm_array_commands(
-    run_dir: Path,
-    generation: int,
-    indices: Iterable[int],
-    max_array_size: Optional[int] = None,
-) -> list[str]:
-    """The sbatch lines that simulate ``indices`` of ``generation`` with slurm_array.sh.
-
-    Slurm rejects array task ids >= MaxArraySize. When an index is that large, the
-    indices are split into blocks of ``max_array_size`` and each line passes the block's
-    offset as the script's second argument (simulated index = task id + offset).
-    """
-    run_dir = Path(run_dir)
-    script = run_dir / SLURM_ARRAY_FILENAME
-
-    def q(path: Path) -> str:
-        text = str(path)
-        return f'"{text}"' if any(ch.isspace() for ch in text) else text
-
-    values = sorted(set(int(i) for i in indices))
-    if not values:
-        return []
-    head = f"sbatch --array={{}} --chdir={q(run_dir)} {q(script)} {generation}"
-    if max_array_size is None or max_array_size < 1 or values[-1] < max_array_size:
-        return [head.format(array_ranges(values))]
-    blocks: dict[int, list[int]] = {}
-    for v in values:
-        offset = (v // max_array_size) * max_array_size
-        blocks.setdefault(offset, []).append(v - offset)
-    return [
-        head.format(array_ranges(ids)) + (f" {offset}" if offset else "")
-        for offset, ids in sorted(blocks.items())
-    ]
-
-
-def _slurm_array_script(spec: RunSpec) -> str:
-    cluster = spec.cluster
-    return (
-        "#!/usr/bin/env bash\n"
-        "# Cluster mode B: one Slurm array task = one ARCADE simulation of one generation.\n"
-        "#\n"
-        "# Spreads each generation over many nodes. Per generation:\n"
-        "#   1. source env.sh && bash run.sh --prepare-only   writes the generation's ARCADE\n"
-        "#      inputs and prints the sbatch line(s) for this script\n"
-        "#   2. sbatch --array=... --chdir=<run dir> slurm_array.sh <generation> [offset]\n"
-        "#   3. when the array has finished, run step 1 again: it computes the metrics and\n"
-        "#      random-forest weights, then writes the next generation (or, after the last\n"
-        "#      generation, final_particles.csv, final_candidates.csv and final_summary.png).\n"
-        "# Slurm rejects array task ids >= the cluster's MaxArraySize (set by the admins;\n"
-        "# see: scontrol show config | grep MaxArraySize). run.sh --prepare-only reads it\n"
-        "# and, when needed, prints several sbatch lines whose optional second argument\n"
-        "# is an index offset: simulated index = SLURM_ARRAY_TASK_ID + offset.\n"
-        "#\n"
-        "#SBATCH --job-name=ded_arcade\n"
-        "#SBATCH --cpus-per-task=1\n"
-        f"#SBATCH --mem-per-cpu={cluster.mem_per_cpu}\n"
-        f"#SBATCH --time={cluster.task_time}\n"
-        "#SBATCH --output=slurm_logs/%x_%A_%a.out\n"
-        + _sbatch_site_lines(cluster)
-        + _ENV_CHECK
-        + ': "${SLURM_ARRAY_TASK_ID:?submit with: sbatch --array=<list> --chdir=<run dir> '
-        'slurm_array.sh <generation> [offset]}"\n'
-        'GENERATION="${1:?usage: sbatch --array=<list> --chdir=<run dir> '
-        'slurm_array.sh <generation> [offset]}"\n'
-        'OFFSET="${2:-0}"\n'
-        'python -m inverse_design.gui.run_one "$PWD/run_spec.json" \\\n'
-        '    --generation "$GENERATION" --index "$((SLURM_ARRAY_TASK_ID + OFFSET))"\n'
     )
 
 
@@ -412,8 +369,10 @@ def _readme(spec: RunSpec) -> str:
         f"{custom}{jar_line}"
         f"  {RUN_SCRIPT_FILENAME:<18} the DED driver: runs every generation (resumes)\n"
         f"  {ENV_FILENAME:<18} cluster: loads Java and the Python environment\n"
-        f"  {SLURM_RUN_FILENAME:<18} cluster mode A: the whole calibration in one Slurm job\n"
-        f"  {SLURM_ARRAY_FILENAME:<18} cluster mode B: one ARCADE simulation per array task\n\n"
+        f"  {SLURM_RUN_FILENAME:<18} Slurm: every generation, several nodes at a time\n"
+        f"  {SLURM_ARRAY_FILENAME:<18} Slurm: one node's share of a generation "
+        f"(submitted by {SLURM_RUN_FILENAME})\n"
+        f"  {SLURM_ONE_NODE_FILENAME:<18} Slurm: the whole calibration in one job on one node\n\n"
         "Run on this computer (from inside this folder, with the Python environment that\n"
         "has inverse_design installed activated)\n"
         f"  bash {RUN_SCRIPT_FILENAME} --dry-run    check the setup and print the plan\n"
@@ -430,9 +389,11 @@ def _readme(spec: RunSpec) -> str:
         f"  2. On the cluster:    cd <path>/<run name> && source {ENV_FILENAME} && "
         f"bash {RUN_SCRIPT_FILENAME} --dry-run\n"
         f"{jar_note}"
-        f"  3A. One job:         sbatch {SLURM_RUN_FILENAME}\n"
-        f"  3B. Array per generation: bash {RUN_SCRIPT_FILENAME} --prepare-only, submit the\n"
-        f"      sbatch line(s) it prints, and repeat once the array has finished.\n"
+        f"  3. Submit:            sbatch {SLURM_RUN_FILENAME}\n"
+        f"      Each generation runs on up to {spec.cluster.n_nodes(hp.n_cpu)} nodes x "
+        f"{hp.n_cpu} CPUs ({spec.cluster.total_cpus} CPUs at once);\n"
+        "      the jobs chain themselves until the final results are written.\n"
+        f"      (One node instead: sbatch {SLURM_ONE_NODE_FILENAME})\n"
         "  4. Copy the results back: "
         f"rsync -av <user>@<cluster>:<path>/<run name>/{spec.paths.output_dir}/final_* .\n"
         f"  Progress: cat {spec.paths.output_dir}/run_status.txt  (running, waiting, finished,\n"
@@ -541,6 +502,7 @@ def export_run(
         (RUN_SCRIPT_FILENAME, _run_script(), True),
         (SLURM_RUN_FILENAME, _slurm_run_script(out), True),
         (SLURM_ARRAY_FILENAME, _slurm_array_script(out), True),
+        (SLURM_ONE_NODE_FILENAME, _slurm_one_node_script(out), True),
         (ENV_FILENAME, _env_script(out.cluster), False),
     ):
         script = run_dir / name

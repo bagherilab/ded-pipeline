@@ -41,7 +41,7 @@ import os
 import signal
 import sys
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
@@ -253,7 +253,9 @@ def format_plan(spec: RunSpec) -> str:
         f"  generation 0: Sobol draw{'' if core.is_power_of_two(n) else ' (not a power of 2)'}"
         f"; later: {hp.rf_type} weights ({hp.n_trees} trees, min leaf {hp.min_samples_leaf}, "
         f"{hp.criterion}) + perturbation kernel inside the ranges",
-        f"  random_state {hp.random_state}, {hp.n_cpu} CPUs",
+        f"  random_state {hp.random_state}, {hp.n_cpu} CPUs per node",
+        f"Slurm (sbatch slurm_run.sh): up to {spec.cluster.n_nodes(hp.n_cpu)} nodes x "
+        f"{hp.n_cpu} CPUs ({spec.cluster.total_cpus} CPUs at once) per generation",
     ]
     warnings = constraints_mod.simulation_warnings(sim)
     warnings += constraints_mod.order_problems(spec.parameters, constraints)[1]
@@ -336,19 +338,27 @@ def format_summary(spec: RunSpec, layout: GuiRunLayout, particles: pd.DataFrame)
     return "\n".join(lines)
 
 
-def run(spec: RunSpec, *, prepare_only: bool = False, n_cpu: Optional[int] = None) -> Path:
+def run(
+    spec: RunSpec,
+    *,
+    prepare_only: bool = False,
+    n_cpu: Optional[int] = None,
+    on_prepared: Optional[Callable[[PrepareOnlyStop], str]] = None,
+) -> Path:
     """Run (or resume) the calibration described by ``spec``.
 
     Returns ``final_particles.csv``; with ``prepare_only`` returns the input directory of
     the generation whose inputs were just prepared (or ``final_particles.csv`` when every
     generation is already finished). Raises :class:`SpecError` for an unusable spec.
-    Every outcome is recorded in ``<output_dir>/run_status.txt``.
+    Every outcome is recorded in ``<output_dir>/run_status.txt``. With ``prepare_only``,
+    ``on_prepared`` (the multi-node Slurm step) receives the prepared generation and
+    returns the status line to record.
     """
     global _ACTIVE_LAYOUT
     layout = GuiRunLayout.from_spec(spec)
     _ACTIVE_LAYOUT = layout
     try:
-        return _run(spec, layout, prepare_only=prepare_only, n_cpu=n_cpu)
+        return _run(spec, layout, prepare_only=prepare_only, n_cpu=n_cpu, on_prepared=on_prepared)
     except BaseException as exc:
         _status_on_exit(layout, exc)
         raise
@@ -356,7 +366,14 @@ def run(spec: RunSpec, *, prepare_only: bool = False, n_cpu: Optional[int] = Non
         _ACTIVE_LAYOUT = None
 
 
-def _run(spec: RunSpec, layout: GuiRunLayout, *, prepare_only: bool, n_cpu: Optional[int]) -> Path:
+def _run(
+    spec: RunSpec,
+    layout: GuiRunLayout,
+    *,
+    prepare_only: bool,
+    n_cpu: Optional[int],
+    on_prepared: Optional[Callable[[PrepareOnlyStop], str]] = None,
+) -> Path:
     problems = check_spec(spec, need_java=not prepare_only)
     if problems:
         raise SpecError(problems)
@@ -388,28 +405,21 @@ def _run(spec: RunSpec, layout: GuiRunLayout, *, prepare_only: bool, n_cpu: Opti
         print(
             f"Prepared iter_{stop.generation}: {stop.pending} simulations pending.\n"
             f"  ARCADE inputs: {stop.input_dir / 'inputs'}\n"
-            f"  Run them (outputs go to {layout.iter_out(stop.generation) / 'inputs'}), "
-            "then re-run this command."
+            f"  Outputs go to {layout.iter_out(stop.generation) / 'inputs'}."
         )
-        if stop.missing and spec.base_dir is not None:
-            from inverse_design.gui.export import slurm_array_commands, slurm_max_array_size
-
-            limit = slurm_max_array_size()
-            lines = slurm_array_commands(spec.base_dir, stop.generation, stop.missing, limit)
-            note = (
-                f" (cluster MaxArraySize = {limit})"
-                if limit is not None
-                else " (scontrol not found, so the cluster's MaxArraySize was not checked)"
+        if on_prepared is not None:
+            detail = on_prepared(stop)
+            print(f"  {detail}")
+        else:
+            print(
+                "  Run them, then re-run this command. On Slurm, 'sbatch slurm_run.sh' "
+                "does every generation for you across nodes."
             )
-            print("  With Slurm (one array task per simulation)" + note + ":")
-            for line in lines:
-                print(f"    {line}")
-        write_status(
-            layout,
-            "waiting",
-            f"iter_{stop.generation}: inputs prepared, {stop.pending} simulations pending; "
-            "run them (slurm_array.sh), then run.sh --prepare-only again",
-        )
+            detail = (
+                f"iter_{stop.generation}: inputs prepared, {stop.pending} simulations "
+                "pending; run them, then run.sh --prepare-only again"
+            )
+        write_status(layout, "waiting", detail)
         return stop.input_dir
     finally:
         cif.set_particle_count(previous_override)
@@ -511,6 +521,11 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="write the next generation's ARCADE inputs and exit without simulating",
     )
+    mode.add_argument(
+        "--slurm-step",
+        action="store_true",
+        help="(slurm_run.sh) prepare the next generation and submit its node jobs",
+    )
     p.add_argument("--n-cpu", type=int, default=None, help="override the spec's n_cpu")
     p.add_argument("-q", "--quiet", action="store_true", help="only log warnings")
     return p
@@ -555,7 +570,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     _MAIN_PID = os.getpid()
     signal.signal(signal.SIGTERM, _raise_terminated)
     try:
-        run(spec, prepare_only=args.prepare_only)
+        if args.slurm_step:
+            from inverse_design.gui import slurm_chain
+
+            run(
+                spec,
+                prepare_only=True,
+                on_prepared=lambda stop: slurm_chain.submit_generation(spec, stop),
+            )
+        else:
+            run(spec, prepare_only=args.prepare_only)
     except Terminated:
         print(
             "Terminated (time limit or scancel); re-run the same command to resume.",

@@ -59,7 +59,7 @@
   <rect x="470" y="455" width="250" height="95" rx="6" class="box"/>
   <text x="484" y="479" class="b">3 · Run ARCADE</text>
   <text x="484" y="501" class="s">every particle × every seed</text>
-  <text x="484" y="518" class="s">(slurm_run.sh, or slurm_array.sh)</text>
+  <text x="484" y="518" class="s">(sbatch slurm_run.sh: nodes per generation)</text>
 
   <rect x="60" y="455" width="250" height="95" rx="6" class="box"/>
   <text x="74" y="479" class="b">4 · Metrics + RF weights</text>

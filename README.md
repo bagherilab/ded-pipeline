@@ -83,9 +83,10 @@ come back.
    [Run on a Slurm cluster](#run-on-a-slurm-cluster)).
 6. **Copy** the run directory to the cluster and **check** it with
    `source env.sh && bash run.sh --dry-run`.
-7. **Submit** `sbatch slurm_run.sh`. One job runs every generation, from gen 0 to
-   the last, without further input; resubmit only if the job hits its time
-   limit, and it resumes where it stopped.
+7. **Submit** `sbatch slurm_run.sh`. Each generation runs on several nodes at
+   once (*Total CPUs at once* in nodes of *CPUs per node*), and the jobs submit
+   each other from gen 0 to the last without further input. If the chain stops
+   (time limit, `scancel`), submit it again: it resumes where it stopped.
 8. **Collect** `final_candidates.csv`, `final_particles.csv` and
    `final_summary.png` from `arcade_outputs/` once `run_status.txt` says
    `finished`.
@@ -217,17 +218,20 @@ into the run directory ([docs/gui.md](docs/gui.md#screen-2--target-metrics)).
 
 ![Screen 2: target metrics](docs/img/gui_screen2.png)
 
-**Screen 3: DED settings and export.** Set particles, generations and CPUs. For
-the cluster, fill in *Account* (your Slurm account `<group>`; on Hyak,
-`hyakalloc` lists it) and *Cluster folder* (your folder `<user>` under
-`/gscratch/<group>/`, often your NetID): *Environment setup* then reads
-`conda activate /gscratch/<group>/<user>/ded_env`, the environment you create in
-steps 5–8. Then *Export run directory* and *Dry run*.
+**Screen 3: DED settings and export.** Set particles, generations and *CPUs per
+node* (32 on Hyak). For the cluster, fill in *Account* (your Slurm account
+`<group>`; on Hyak, `hyakalloc` lists it and its free CPUs), *Cluster folder*
+(your folder `<user>` under `/gscratch/<group>/`, often your NetID) and *Total
+CPUs at once* (how many CPUs a generation uses; 128 = 4 nodes of 32).
+*Environment setup* then reads `conda activate /gscratch/<group>/<user>/ded_env`,
+the environment you create in steps 5–8. Then *Export run directory* and *Dry
+run*.
 
 ![Screen 3: DED settings and export](docs/img/gui_screen3.png)
 
 The run directory holds `run_spec.json`, `template.xml`, a copy of the JAR,
-`run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, a `README.txt` and, if you
+`run.sh`, `env.sh`, `slurm_run.sh`, `slurm_array.sh`, `slurm_one_node.sh`, a
+`README.txt` and, if you
 use custom metrics, `custom_metrics.py` and your analysis code. Every field, the rules for custom
 metrics, and the files each step writes: [docs/gui.md](docs/gui.md).
 
@@ -265,13 +269,15 @@ $ source env.sh && bash run.sh --dry-run
 OK: the setup is runnable.
 $ sbatch slurm_run.sh
 $ cat arcade_outputs/run_status.txt
-state: running
-detail: iter_2: running 128 of 128 ARCADE simulations (32 at a time)
+state: waiting
+detail: iter_2: 128 simulations on 4 nodes x 32 CPUs (job 43790001); the next step (job 43790002) starts when they end
 ```
 
-On 32 CPUs the whole calibration took 36 minutes (about 7 minutes per
-generation). When `run_status.txt` says `state: finished`, the job log
-(`slurm_logs/ded_run_<job>.out`) ends with the comparison:
+On one node of 32 CPUs (`sbatch slurm_one_node.sh`) the whole calibration took
+36 minutes (about 7 minutes per generation); `slurm_run.sh` spreads each
+generation over the nodes of *Total CPUs at once*. When `run_status.txt` says
+`state: finished`, the last step job's log (`slurm_logs/ded_step_<job>.out`) ends
+with the comparison:
 
 ```text
   metric               target        median    wtd median
@@ -334,14 +340,14 @@ python -m pip install -e ./ded-pipeline && python -c "import inverse_design" && 
 rsync -av ~/runs/my_calibration/ <user>@klone.hyak.uw.edu:/gscratch/<group>/<user>/runs/my_calibration/
 cd /gscratch/<group>/<user>/runs/my_calibration
 source env.sh && bash run.sh --dry-run    # ends with "OK: the setup is runnable."
-sbatch slurm_run.sh                       # mode A: one job runs every generation
+sbatch slurm_run.sh                       # every generation, several nodes at a time
 cat arcade_outputs/run_status.txt         # running / waiting / finished / stopped / failed
 ```
 
-Mode B spreads each generation over a Slurm array (`run.sh --prepare-only`, then
-the `sbatch` lines it prints). Both modes resume after a time limit or `scancel`.
-Step-by-step commands, the Slurm fields, mode B, and how to tell whether a run
-finished or failed: [docs/cluster.md](docs/cluster.md).
+`slurm_one_node.sh` runs the whole calibration as one job on one node instead
+(slower, but a single job). Both resume after a time limit or `scancel`.
+Step-by-step commands, the Slurm fields, how the jobs chain, and how to tell
+whether a run finished or failed: [docs/cluster.md](docs/cluster.md).
 
 ## Command-line pipeline
 

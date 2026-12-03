@@ -14,6 +14,7 @@ from inverse_design.gui import _runner_core as core
 from inverse_design.gui import metrics_plugin, xml_template
 from inverse_design.gui import run as gui_run
 from inverse_design.gui.spec import (
+    ClusterSettings,
     Hyperparameters,
     MetricSpec,
     ParameterSpec,
@@ -227,67 +228,112 @@ def test_summary_figure_handles_missing_and_nan_metrics(tmp_path):
     assert out.is_file() and out.stat().st_size > 0
 
 
-def test_prepare_only_prints_slurm_array_command(tmp_path, fake, capsys, monkeypatch):
-    from inverse_design.gui import export
-
-    monkeypatch.setattr(export, "slurm_max_array_size", lambda: None)
+def test_prepare_only_points_to_slurm_run(tmp_path, fake, capsys):
     run_dir = tmp_path / "run"
     spec_path = make_spec(run_dir, n_particles=20, n_generations=1)
     gui_run.run(load_spec(spec_path), prepare_only=True)
-    out = capsys.readouterr().out
-    script = (run_dir / "slurm_array.sh").resolve()
-    assert f"sbatch --array=1-20 --chdir={run_dir.resolve()} {script} 0" in out
-
-    # Only the simulations still missing are listed after a partial array.
-    fake.simulate(
-        run_dir / "arcade_inputs" / "iter_0" / "inputs",
-        run_dir / "arcade_outputs" / "iter_0",
-        "jar",
-        range(1, 6),
-        1,
-    )
-    gui_run.run(load_spec(spec_path), prepare_only=True)
-    assert "--array=6-20 " in capsys.readouterr().out
-
-    # On a cluster whose MaxArraySize is 10, task ids stay in 0-9: indices 10-19 run as
-    # ids 0-9 with offset 10, index 20 as id 0 with offset 20.
-    monkeypatch.setattr(export, "slurm_max_array_size", lambda: 10)
-    gui_run.run(load_spec(spec_path), prepare_only=True)
-    out = capsys.readouterr().out
-    assert "MaxArraySize = 10" in out
-    assert f"--array=6-9 --chdir={run_dir.resolve()} {script} 0\n" in out
-    assert f"--array=0-9 --chdir={run_dir.resolve()} {script} 0 10\n" in out
-    assert f"--array=0 --chdir={run_dir.resolve()} {script} 0 20\n" in out
+    assert "sbatch slurm_run.sh" in capsys.readouterr().out
+    status = (run_dir / "arcade_outputs" / "run_status.txt").read_text()
+    assert "state: waiting" in status and "20 simulations pending" in status
 
 
-def test_run_one_runs_skips_and_reruns_partial(tmp_path, fake, monkeypatch):
-    from inverse_design.examples import run_simulations
-    from inverse_design.gui import run_one
+def test_split_over_nodes():
+    from inverse_design.gui.slurm_chain import split_over_nodes
 
-    def single(input_file, output_base_dir, jar_path):
-        index = int(Path(input_file).stem.split("_")[1])
-        fake.simulate(Path(input_file).parent, output_base_dir, jar_path, [index], 1)
-        return True
+    assert split_over_nodes(range(1, 11), 3, 2) == [[1, 4, 7, 10], [2, 5, 8], [3, 6, 9]]
+    # Too little work for every node to be busy: fewer nodes.
+    assert split_over_nodes([4, 9, 2], 8, 2) == [[2, 9], [4]]
+    assert split_over_nodes([], 4, 32) == []
+    assert ClusterSettings(total_cpus=100).n_nodes(32) == 4
+    assert ClusterSettings(total_cpus=8).n_nodes(32) == 1
 
-    monkeypatch.setattr(run_simulations, "run_single_simulation", single)
-    run_dir = tmp_path / "run"
-    spec_path = make_spec(run_dir, n_generations=1)
-    with pytest.raises(FileNotFoundError, match="prepare-only"):
-        run_one.run_one(spec_path, 0, 1)
-    gui_run.run(load_spec(spec_path), prepare_only=True)
 
-    assert run_one.main([str(run_dir), "--generation", "0", "--index", "4"]) == 0
-    assert fake.simulated == [("iter_0", 4)]
-    assert run_one.run_one(spec_path, 0, 4) == "skipped"
-    partial = run_dir / "arcade_outputs" / "iter_0" / "inputs" / "input_7"
-    partial.mkdir(parents=True)
-    (partial / "stale.txt").write_text("x")
-    assert run_one.run_one(spec_path, 0, 7) == "done"
-    assert not (partial / "stale.txt").exists()
+class FakeSbatch:
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
 
-    # run.sh then simulates only the other 14 and finishes the generation.
-    final = gui_run.run(load_spec(spec_path))
-    assert final.is_file() and len(fake.simulated) == 16
+    def __call__(self, args, run_dir) -> str:
+        self.calls.append(list(args))
+        return str(100 + len(self.calls))
+
+
+def _with_cluster(spec_path: Path, **kwargs) -> Path:
+    spec = load_spec(spec_path)
+    spec.cluster = ClusterSettings(**kwargs)
+    save_spec(spec, spec_path)
+    return spec_path
+
+
+def _run_chain(spec_path: Path, sbatch: FakeSbatch, max_steps: int = 20) -> list[int]:
+    """Play Slurm: run each step job, then every node of the array it submitted."""
+    from inverse_design.gui import slurm_chain
+
+    layout = core.GuiRunLayout.from_spec(load_spec(spec_path))
+    codes = []
+    for _ in range(max_steps):
+        n_calls = len(sbatch.calls)
+        codes.append(gui_run.main([str(spec_path), "--slurm-step", "-q"]))
+        if len(sbatch.calls) == n_calls:  # nothing submitted: finished or failed
+            return codes
+        array_args, step_args = sbatch.calls[-2:]
+        assert array_args[0].startswith("--array=0-") and array_args[1] == "slurm_array.sh"
+        assert step_args == ["--dependency=afterany:" + str(100 + n_calls + 1), "slurm_run.sh"]
+        g = int(array_args[2])
+        n_nodes = int(array_args[0].split("-")[-1]) + 1
+        assert len(json.loads(slurm_chain.plan_path(layout, g).read_text())["nodes"]) == n_nodes
+        for node in range(n_nodes):
+            slurm_chain.run_node(spec_path, g, node)
+    raise AssertionError("the chain did not finish")
+
+
+def test_slurm_chain_matches_one_node_run(tmp_path, fake, monkeypatch):
+    from inverse_design.gui import slurm_chain
+
+    sbatch = FakeSbatch()
+    monkeypatch.setattr(slurm_chain, "_sbatch", sbatch)
+    spec_path = _with_cluster(make_spec(tmp_path / "chain"), total_cpus=5)
+    codes = _run_chain(spec_path, sbatch)
+    assert codes == [0, 0, 0] and len(sbatch.calls) == 4  # 2 generations: array + step each
+    assert [c[0] for c in sbatch.calls[::2]] == ["--array=0-4", "--array=0-4"]  # 5 nodes x 1 CPU
+    out = tmp_path / "chain" / "arcade_outputs"
+    assert "state: finished" in (out / "run_status.txt").read_text()
+    assert (out / "final_candidates.csv").is_file()
+    assert sorted(fake.simulated) == sorted({*fake.simulated})  # each simulation ran once
+
+    one_node = gui_run.run(load_spec(make_spec(tmp_path / "one")))
+    pd.testing.assert_frame_equal(pd.read_csv(out / "final_particles.csv"), pd.read_csv(one_node))
+
+
+def test_node_skips_finished_and_reruns_partial(tmp_path, fake, monkeypatch):
+    from inverse_design.gui import slurm_chain
+
+    monkeypatch.setattr(slurm_chain, "_sbatch", FakeSbatch())
+    spec_path = _with_cluster(make_spec(tmp_path / "run", n_generations=1), total_cpus=2)
+    with pytest.raises(FileNotFoundError, match="sbatch slurm_run.sh"):
+        slurm_chain.run_node(spec_path, 0, 0)
+    assert gui_run.main([str(spec_path), "--slurm-step", "-q"]) == 0
+    assert slurm_chain.main(["node", str(spec_path), "--generation", "0", "--node", "1"]) == 0
+    assert sorted(i for _, i in fake.simulated) == [2, 4, 6, 8, 10, 12, 14, 16]
+    assert slurm_chain.run_node(spec_path, 0, 1) == 0  # all finished: nothing runs
+    partial = tmp_path / "run" / "arcade_outputs" / "iter_0" / "inputs" / "input_4"
+    (partial / "values.json").unlink()  # a killed job left it unfinished
+    (next(partial.glob("*.LOCATIONS.json"))).unlink()
+    assert slurm_chain.run_node(spec_path, 0, 1) == 1
+    with pytest.raises(ValueError, match="2 nodes"):
+        slurm_chain.run_node(spec_path, 0, 2)
+
+
+def test_slurm_chain_stops_when_simulations_keep_failing(tmp_path, fake, monkeypatch):
+    from inverse_design.gui import slurm_chain
+
+    sbatch = FakeSbatch()
+    monkeypatch.setattr(slurm_chain, "_sbatch", sbatch)
+    monkeypatch.setattr(core, "simulate_particles", lambda *a, **k: None)  # ARCADE fails
+    spec_path = make_spec(tmp_path / "run", n_generations=1)
+    codes = _run_chain(spec_path, sbatch)
+    assert codes == [0] * slurm_chain.MAX_ROUNDS + [1]
+    status = (tmp_path / "run" / "arcade_outputs" / "run_status.txt").read_text()
+    assert "state: failed" in status and "still missing after 3 rounds" in status
 
 
 def test_dry_run_report(tmp_path, fake):

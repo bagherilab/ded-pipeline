@@ -72,7 +72,7 @@ def main(out_dir: Path) -> None:
         w.account_edit.setText("mylab")
         w.cluster_user_edit.setText("netid")
         w.partition_edit.setText("compute")
-        w.job_time_edit.setText("08:00:00")
+        w.total_cpus_spin.setValue(128)
         w.env_edit.setPlainText(ENV_SETUP)
         assert w.export_run_dir() is not None
         w.filter_edit.setText("_MU")  # the three perturbed parameters on one screen

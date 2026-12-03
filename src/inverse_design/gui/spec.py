@@ -168,20 +168,24 @@ class RunPaths:
 
 @dataclass
 class ClusterSettings:
-    """Slurm settings written into the exported env.sh, slurm_run.sh and slurm_array.sh.
+    """Slurm settings written into the exported env.sh and Slurm scripts.
 
     Empty ``account``/``partition`` leave those #SBATCH lines commented out; an empty
-    ``env_setup`` leaves an example in env.sh to edit on the cluster. ``job_time`` limits
-    slurm_run.sh (the whole calibration in one job), ``task_time`` one array task (one
-    ARCADE simulation). Times use Slurm's format (``D-HH:MM:SS``), memory e.g. ``4G``.
+    ``env_setup`` leaves an example in env.sh to edit on the cluster. ``total_cpus`` is how
+    many CPUs a generation uses at once, spread over nodes of ``n_cpu`` CPUs
+    (``Hyperparameters.n_cpu``). ``task_time`` limits one node job (its share of one
+    generation) and each step between generations; ``job_time`` limits
+    slurm_one_node.sh (the whole calibration in one job). Times use Slurm's format
+    (``D-HH:MM:SS``), memory e.g. ``4G``.
     """
 
     account: str = ""
     user: str = ""  # the user's folder under /gscratch/<account>/ (only fills env_setup)
     partition: str = ""
     env_setup: str = ""  # shell lines that load Java and activate the Python environment
+    total_cpus: int = 128
     job_time: str = "1-00:00:00"
-    task_time: str = "04:00:00"
+    task_time: str = "08:00:00"
     mem_per_cpu: str = "4G"
 
     def problems(self) -> list[str]:
@@ -193,7 +197,14 @@ class ClusterSettings:
         for name in ("job_time", "task_time", "mem_per_cpu"):
             if not getattr(self, name):
                 out.append(f"Cluster {name.replace('_', ' ')} must not be empty.")
+        if int(self.total_cpus) < 1:
+            out.append("Total CPUs at once must be at least 1.")
         return out
+
+    def n_nodes(self, cpus_per_node: int) -> int:
+        """Node jobs per generation: ``total_cpus`` in nodes of ``cpus_per_node`` CPUs."""
+        per_node = max(1, int(cpus_per_node))
+        return max(1, -(-int(self.total_cpus) // per_node))
 
 
 @dataclass
