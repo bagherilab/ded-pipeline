@@ -109,7 +109,7 @@ run ARCADE (the paper's runs used Java 17).
 git clone https://github.com/bagherilab/ded-pipeline.git
 cd ded-pipeline
 python3 --version         # 3.11 or newer? If not, see below
-poetry install            # includes the GUI (PySide6); required before the GUI starts
+poetry install --all-extras   # GUI, paper analyses, S3; required before the GUI starts
 poetry run pytest -q      # optional check
 ```
 
@@ -127,7 +127,7 @@ uses it:
 
 ```bash
 rm -rf .venv && python3.12 -m venv .venv    # or python3.11, python3.13, python3.14
-poetry install
+poetry install --all-extras
 ```
 
 If none is installed, install one first, for example `sudo apt install python3.12`
@@ -379,7 +379,7 @@ from the archive in under a minute each, without running ARCADE:
 | `paper/plos_revision/` | revision analysis scripts and Slurm drivers |
 | `docs/` | the guides linked above |
 
-Development checks (as in CI): `poetry install --with dev`, then
+Development checks (as in CI): `poetry install --with dev --all-extras`, then
 `poetry run pytest`, `poetry run ruff check src tests` and
 `poetry run pylint src/inverse_design --fail-under=8.0`.
 

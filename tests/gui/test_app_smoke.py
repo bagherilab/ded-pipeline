@@ -266,7 +266,8 @@ def test_env_setup_is_prefilled_and_follows_account(qapp, dialogs):
     window = gui_app.ArcadeSetupWindow()
     text = window.env_edit.toPlainText()
     assert text == (
-        "module load conda coenv/jdk/17.0.8\nconda activate /gscratch/<group>/<user>/ded_env"
+        "module load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
+        "conda activate /gscratch/<group>/<user>/ded_env"
     )
     assert gui_app.env_setup_warnings(text)  # placeholders until both fields are set
     window.account_edit.setText("cheme")

@@ -42,7 +42,7 @@ the next `--prepare-only` picks up from *Metrics*. Results stay on the cluster
 until you copy `arcade_outputs/` (or only the three final files) back.
 
 ```bash
-poetry install                             # includes PySide6 (Python < 3.15)
+poetry install --all-extras                # includes PySide6 (Python < 3.15)
 poetry run python -m inverse_design.gui
 # or start with a template loaded, e.g. the one used in the paper:
 poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_combined_v3.xml
@@ -142,7 +142,9 @@ after you copy it to a cluster. The optional *Slurm cluster* fields (account,
 partition, time limits, memory per CPU, environment setup) go into `env.sh`,
 `slurm_run.sh` and `slurm_array.sh`; leave them empty to edit those files on the
 cluster instead. *Environment setup* is prefilled with the Hyak setup of
-[docs/cluster.md](cluster.md): `module load conda coenv/jdk/17.0.8` and
+[docs/cluster.md](cluster.md): `module load coenv/jdk/17.0.8`,
+`command -v conda >/dev/null || module load conda` (Lmod refuses to load conda
+when it is already active, and `sbatch` passes your shell's environment on) and
 `conda activate /gscratch/<group>/<user>/ded_env`, with `<group>` taken from
 *Account* and `<user>` from *Cluster folder* (your folder under
 `/gscratch/<group>/`, not always your login name); it follows both until you

@@ -209,7 +209,8 @@ def _env_script(cluster: ClusterSettings) -> str:
     else:
         body = (
             "# Not set in the GUI: replace these examples with your cluster's commands.\n"
-            "# module load conda coenv/jdk/17.0.8          (Hyak; use your cluster's modules)\n"
+            "# module load coenv/jdk/17.0.8                (Hyak; use your cluster's modules)\n"
+            "# command -v conda >/dev/null || module load conda\n"
             "# conda activate /path/to/ded_env              (or: source /path/to/venv/bin/activate)\n"
             f'echo "{ENV_FILENAME} loads no Java or Python yet: edit it (see README.txt)." >&2\n'
         )
