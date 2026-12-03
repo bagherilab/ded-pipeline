@@ -19,7 +19,10 @@ from __future__ import annotations
 from typing import Sequence
 
 import numpy as np
-import pandas as pd
+
+from inverse_design.gui._lazy import LazyModule
+
+pd = LazyModule("pandas")  # loaded on first use; --dry-run imports this module
 
 FINAL_CANDIDATES_CSV = "final_candidates.csv"
 
