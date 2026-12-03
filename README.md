@@ -67,7 +67,8 @@ come back.
 1. **Install** the package and download the ARCADE JAR
    ([Installation](#installation)).
 2. **Pick** an ARCADE XML template, the model setup every simulation starts from
-   (the paper's templates are in `src/inverse_design/sample_inputs/`).
+   (the paper's templates are in `src/inverse_design/sample_inputs/`; the worked
+   example uses `src/inverse_design/sample_inputs/sample_combined_v3.xml`).
 3. **Open** the GUI (`poetry run python -m inverse_design.gui`): select the
    template and the JAR, tick the parameters to perturb and set their prior
    ranges, choose the target metrics and their values, and set the number of
@@ -186,7 +187,10 @@ poetry run python -m inverse_design.gui
 poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_combined_v3.xml
 ```
 
-**Screen 1: template and parameters.** Pick the XML template and the ARCADE JAR,
+**Screen 1: template and parameters.** Pick the XML template
+(`src/inverse_design/sample_inputs/sample_combined_v3.xml`) and the ARCADE JAR
+(`src/inverse_design/models/arcade-logging-necrotic.jar`, from
+[Installation](#arcade-jar)),
 set 3 seeds per particle, tick the parameters to perturb and set their uniform
 prior ranges (here the filter `_MU` shows the three); the rest keep their
 template values.
