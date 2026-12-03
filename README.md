@@ -108,19 +108,30 @@ run ARCADE (the paper's runs used Java 17).
 git clone https://github.com/bagherilab/ded-pipeline.git
 cd ded-pipeline
 python3 --version         # 3.11 or newer? If not, see below
-poetry install            # includes the GUI (PySide6)
+poetry install            # includes the GUI (PySide6); required before the GUI starts
 poetry run pytest -q      # optional check
 ```
 
-If `python3` is older than 3.11, `poetry install` stops with
+If `python3` is older than 3.11, `poetry install` (and any `poetry run`) stops with
 `Current Python version (3.10...) is not allowed by the project` (sometimes with a
-dependency-solver error about `pillow` instead). Create the project's environment
-with a newer Python first; Poetry keeps it in `.venv` and uses it:
+dependency-solver error about `pillow` instead). A newer Python is often installed
+next to it; list them and pick any version from 3.11 to 3.14:
 
 ```bash
-rm -rf .venv && python3.11 -m venv .venv    # any Python 3.11 to 3.14
+ls /usr/bin/python3.1* ~/.pyenv/versions 2>/dev/null
+```
+
+Create the project's environment with that Python; Poetry keeps it in `.venv` and
+uses it:
+
+```bash
+rm -rf .venv && python3.12 -m venv .venv    # or python3.11, python3.13, python3.14
 poetry install
 ```
+
+If none is installed, install one first, for example `sudo apt install python3.12`
+on Ubuntu (older releases need the deadsnakes PPA), `pyenv install 3.12`, or
+`conda create -n ded python=3.12`.
 
 ### ARCADE JAR
 
