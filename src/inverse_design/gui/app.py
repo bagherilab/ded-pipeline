@@ -109,7 +109,7 @@ SLURM_NOTE = (
     "on the cluster. env.sh must load Java 11+ and the Python environment of inverse_design."
 )
 ENV_PLACEHOLDER = (
-    "e.g. (Hyak)\nmodule load conda coenv/jdk/17.0.8\n"
+    "e.g. (Hyak)\nmodule load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
     "conda activate /gscratch/<group>/<user>/ded_env"
 )
 ENV_NOTE = (
@@ -126,7 +126,13 @@ def default_env_setup(account: str, user: str) -> str:
     """
     group = account.strip() or "<group>"
     folder = user.strip() or "<user>"
-    return f"module load conda coenv/jdk/17.0.8\nconda activate /gscratch/{group}/{folder}/ded_env"
+    # `module load conda` fails when conda is already active (Lmod refuses it, and sbatch
+    # passes the submitting shell's environment on), so load it only when conda is missing.
+    return (
+        "module load coenv/jdk/17.0.8\n"
+        "command -v conda >/dev/null || module load conda\n"
+        f"conda activate /gscratch/{group}/{folder}/ded_env"
+    )
 
 
 def env_setup_warnings(env_setup: str) -> list[str]:

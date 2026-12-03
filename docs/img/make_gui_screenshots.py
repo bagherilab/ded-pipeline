@@ -34,7 +34,10 @@ TARGETS = [
     MetricSpec("symmetry", "builtin", 0.9),
 ]
 # Illustrative Slurm account and login name (Hyak layout /gscratch/<group>/<user>/ded_env).
-ENV_SETUP = "module load conda coenv/jdk/17.0.8\nconda activate /gscratch/mylab/netid/ded_env"
+ENV_SETUP = (
+    "module load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
+    "conda activate /gscratch/mylab/netid/ded_env"
+)
 
 
 def main(out_dir: Path) -> None:

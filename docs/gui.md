@@ -142,7 +142,9 @@ after you copy it to a cluster. The optional *Slurm cluster* fields (account,
 partition, time limits, memory per CPU, environment setup) go into `env.sh`,
 `slurm_run.sh` and `slurm_array.sh`; leave them empty to edit those files on the
 cluster instead. *Environment setup* is prefilled with the Hyak setup of
-[docs/cluster.md](cluster.md): `module load conda coenv/jdk/17.0.8` and
+[docs/cluster.md](cluster.md): `module load coenv/jdk/17.0.8`,
+`command -v conda >/dev/null || module load conda` (Lmod refuses to load conda
+when it is already active, and `sbatch` passes your shell's environment on) and
 `conda activate /gscratch/<group>/<user>/ded_env`, with `<group>` taken from
 *Account* and `<user>` from *Cluster folder* (your folder under
 `/gscratch/<group>/`, not always your login name); it follows both until you
