@@ -269,13 +269,15 @@ $ source env.sh && bash run.sh --dry-run
 OK: the setup is runnable.
 $ sbatch slurm_run.sh
 $ cat arcade_outputs/run_status.txt
-state: running
-detail: iter_2: running 128 of 128 ARCADE simulations (32 at a time)
+state: waiting
+detail: iter_2: 128 simulations on 4 nodes x 32 CPUs (job 43790001); the next step (job 43790002) starts when they end
 ```
 
-On 32 CPUs the whole calibration took 36 minutes (about 7 minutes per
-generation). When `run_status.txt` says `state: finished`, the job log
-(`slurm_logs/ded_run_<job>.out`) ends with the comparison:
+On one node of 32 CPUs (`sbatch slurm_one_node.sh`) the whole calibration took
+36 minutes (about 7 minutes per generation); `slurm_run.sh` spreads each
+generation over the nodes of *Total CPUs at once*. When `run_status.txt` says
+`state: finished`, the last step job's log (`slurm_logs/ded_step_<job>.out`) ends
+with the comparison:
 
 ```text
   metric               target        median    wtd median
