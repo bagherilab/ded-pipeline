@@ -120,24 +120,32 @@ ENV_PLACEHOLDER = (
 )
 ENV_NOTE = (
     "Prefilled for UW Hyak from Account and Cluster folder: the environment created once "
-    "with the README's cluster setup. Edit it if your path or cluster differs."
+    "with the README's cluster setup (step 5). Account cheme uses the lab's shared "
+    "environment, so its members skip step 5. Edit it if your path or cluster differs."
 )
+
+# Slurm accounts whose members share one installed environment on Hyak, so they skip the
+# README's install step (step 5). Every other account installs its own (see the README).
+SHARED_ENVS = {"cheme": "/gscratch/cheme/chiu/ded_env"}
 
 
 def default_env_setup(account: str, user: str) -> str:
-    """env.sh lines for the README's Hyak setup: Java and /gscratch/<group>/<user>/ded_env.
+    """env.sh lines for the README's Hyak setup: Java and the Python environment.
 
-    ``<group>`` is the Slurm account and ``<user>`` the user's folder under it; an empty
-    value stays a placeholder that the validation flags.
+    The environment is the account's shared one (``SHARED_ENVS``) or else
+    /gscratch/<group>/<user>/ded_env, where ``<group>`` is the Slurm account and
+    ``<user>`` the user's folder under it; an empty value stays a placeholder that the
+    validation flags.
     """
     group = account.strip() or "<group>"
     folder = user.strip() or "<user>"
+    env = SHARED_ENVS.get(group, f"/gscratch/{group}/{folder}/ded_env")
     # `module load conda` fails when conda is already active (Lmod refuses it, and sbatch
     # passes the submitting shell's environment on), so load it only when conda is missing.
     return (
         "module load coenv/jdk/17.0.8\n"
         "command -v conda >/dev/null || module load conda\n"
-        f"conda activate /gscratch/{group}/{folder}/ded_env"
+        f"conda activate {env}"
     )
 
 

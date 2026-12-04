@@ -151,7 +151,9 @@ when it is already active, and `sbatch` passes your shell's environment on) and
 `conda activate /gscratch/<group>/<user>/ded_env`, with `<group>` taken from
 *Account* and `<user>` from *Cluster folder* (your folder under
 `/gscratch/<group>/`, not always your login name); it follows both until you
-edit it.
+edit it. For *Account* `cheme` it is the lab's shared environment,
+`conda activate /gscratch/cheme/chiu/ded_env`, whatever the folder: members of
+`cheme` skip the install of [docs/cluster.md](cluster.md) step 1.
 Without it, `env.sh` activates no Python and `run.sh` stops with
 `python not found` and the fix.
 

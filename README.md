@@ -80,7 +80,8 @@ come back.
 **On the Slurm cluster: run (steps 5–8)**
 
 5. **Install** the package on the cluster (once per cluster;
-   [Run on a Slurm cluster](#run-on-a-slurm-cluster)).
+   [Run on a Slurm cluster](#run-on-a-slurm-cluster)). Members of the Hyak
+   account `cheme` skip this step: they use the lab's shared environment.
 6. **Copy** the run directory to the cluster and **check** it with
    `source env.sh && bash run.sh --dry-run`.
 7. **Submit** `sbatch slurm_run.sh`. Each generation runs on several nodes at
@@ -224,8 +225,9 @@ node* (32 on Hyak). For the cluster, fill in *Account* (your Slurm account
 (your folder `<user>` under `/gscratch/<group>/`, often your NetID) and *Total
 CPUs at once* (how many CPUs a generation uses; 128 = 4 nodes of 32).
 *Environment setup* then reads `conda activate /gscratch/<group>/<user>/ded_env`,
-the environment you create in steps 5–8. Then *Export run directory* and *Dry
-run*.
+the environment you create in step 5; with *Account* `cheme` it reads the lab's
+shared environment, `conda activate /gscratch/cheme/chiu/ded_env`, instead. Then
+*Export run directory* and *Dry run*.
 
 ![Screen 3: DED settings and export](docs/img/gui_screen3.png)
 
@@ -236,6 +238,12 @@ use custom metrics, `custom_metrics.py` and your analysis code. Every field, the
 metrics, and the files each step writes: [docs/gui.md](docs/gui.md).
 
 ### Steps 5–8 on the cluster: run
+
+**Members of `cheme`: skip this install.** The lab's shared environment,
+`/gscratch/cheme/chiu/ded_env` (installed and packed as below, readable by the
+`cheme` group), is what *Environment setup* activates for *Account* `cheme`.
+That is the only difference: everyone copies, checks, submits and collects the
+same way. Other Hyak accounts and other clusters install their own:
 
 Once per cluster, install the package in a Python environment on `/gscratch`,
 which every compute node sees. Install it inside a short compute job, not on the
