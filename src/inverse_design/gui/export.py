@@ -49,6 +49,9 @@ ENV_FILENAME = "env.sh"
 SLURM_RUN_FILENAME = "slurm_run.sh"  # the default: every generation over several nodes
 SLURM_ARRAY_FILENAME = "slurm_array.sh"  # one node's share of a generation (submitted for you)
 SLURM_ONE_NODE_FILENAME = "slurm_one_node.sh"  # the whole calibration in one job on one node
+# CPUs of a slurm_run.sh step job: it fits the random forest and writes the next inputs,
+# so a few CPUs suffice, and a small request starts sooner than a whole node.
+STEP_CPUS = 4
 README_FILENAME = "README.txt"
 _RESERVED_NAMES = {
     SPEC_FILENAME,
@@ -267,7 +270,7 @@ def _slurm_run_script(spec: RunSpec) -> str:
         "# again: finished simulations and generations are skipped.\n"
         "#\n"
         "#SBATCH --job-name=ded_step\n"
-        f"#SBATCH --cpus-per-task={n_cpu}\n"
+        f"#SBATCH --cpus-per-task={STEP_CPUS}\n"
         f"#SBATCH --mem-per-cpu={cluster.mem_per_cpu}\n"
         f"#SBATCH --time={cluster.task_time}\n"
         "#SBATCH --output=slurm_logs/%x_%j.out\n"
@@ -278,7 +281,7 @@ def _slurm_run_script(spec: RunSpec) -> str:
         "exit 2; }\n"
         + "# exec: at a time limit or scancel Slurm sends SIGTERM to this script's process\n"
         + "# only, so the runner must replace it to record the stop in run_status.txt.\n"
-        + f'exec bash ./{RUN_SCRIPT_FILENAME} --slurm-step --n-cpu "${{SLURM_CPUS_PER_TASK:-{n_cpu}}}"\n'
+        + f'exec bash ./{RUN_SCRIPT_FILENAME} --slurm-step --n-cpu "${{SLURM_CPUS_PER_TASK:-{STEP_CPUS}}}"\n'
     )
 
 
