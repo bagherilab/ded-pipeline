@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import concurrent.futures
 import datetime
+import hashlib
 import importlib
+import json
 import logging
 import os
 import re
@@ -34,6 +36,7 @@ from inverse_design.gui._lazy import LazyModule
 from inverse_design.gui.spec import MetricSpec, ParameterSpec, RunSpec, SimulationSettings
 from inverse_design.io import ArcadeRunLayout
 from inverse_design.rf.shard_support import (
+    final_output_pattern,
     generation_is_analysed,
     prune_incomplete_outputs,
     sim_is_complete,
@@ -415,6 +418,80 @@ def simulate_particles(
 
 _MetricJob = tuple[Path, Path, list[str], Optional[Path], list[str]]
 
+# Metrics a Slurm node job computed for its own simulations, one JSON file per simulation:
+# <iter_g>/node_metrics/input_<i>.json. The step job reads them instead of recomputing.
+METRICS_CACHE_DIR = "node_metrics"
+
+
+def metrics_cache_path(folder: Path) -> Path:
+    folder = Path(folder)
+    return folder.parent.parent / METRICS_CACHE_DIR / f"{folder.name}.json"
+
+
+def _metrics_cache_key(job: _MetricJob) -> Optional[str]:
+    """Identifies what the metrics depend on: the metric names, the custom metrics file
+    and the simulation's final output; None when the simulation has no final output."""
+    folder, input_xml, builtin, custom_file, custom = job
+    pattern = final_output_pattern(input_xml)
+    finals = sorted(folder.glob(pattern)) if pattern else []
+    if not finals:
+        return None
+    digest = hashlib.sha256(
+        json.dumps(
+            [sorted(builtin), sorted(custom), finals[-1].name, finals[-1].stat().st_mtime_ns]
+        ).encode()
+    )
+    if custom and custom_file is not None and Path(custom_file).is_file():
+        digest.update(Path(custom_file).read_bytes())
+    return digest.hexdigest()
+
+
+def _cached_metrics(job: _MetricJob) -> Optional[dict]:
+    path = metrics_cache_path(job[0])
+    if not path.is_file():
+        return None
+    try:
+        cached = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if cached.get("key") != _metrics_cache_key(job):
+        return None
+    return dict(cached.get("metrics", {}))
+
+
+def _compute_and_cache(job: _MetricJob) -> bool:
+    """Compute one finished simulation's metrics and store them; False if unfinished."""
+    if not sim_is_complete(job[0], job[1]):
+        return False
+    key = _metrics_cache_key(job)
+    metrics = _metrics_for_folder(job)
+    if key is None:
+        return False
+    path = metrics_cache_path(job[0])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"key": key, "metrics": metrics}))
+    tmp.replace(path)
+    return True
+
+
+def cache_metrics(
+    folders: Sequence[Path],
+    input_xmls: Sequence[Path],
+    builtin: list[str],
+    custom_file: Optional[Path],
+    custom: list[str],
+    n_cpu: int,
+) -> int:
+    """Compute and store the metrics of the finished simulations; return how many."""
+    jobs = [(Path(f), Path(x), builtin, custom_file, custom) for f, x in zip(folders, input_xmls)]
+    if n_cpu > 1 and len(jobs) > 1:
+        with concurrent.futures.ProcessPoolExecutor(max_workers=min(n_cpu, len(jobs))) as pool:
+            done = list(pool.map(_compute_and_cache, jobs))
+    else:
+        done = [_compute_and_cache(job) for job in jobs]
+    return sum(done)
+
 
 def _metrics_for_folder(job: _MetricJob) -> dict:
     folder, input_xml, builtin, custom_file, custom = job
@@ -424,6 +501,9 @@ def _metrics_for_folder(job: _MetricJob) -> dict:
         if folder.is_dir():
             logger.warning("Simulation %s did not finish; treating it as invalid", folder.name)
         return {}
+    cached = _cached_metrics(job)
+    if cached is not None:
+        return cached
     try:
         return dict(
             metrics_plugin.compute_particle_metrics(
