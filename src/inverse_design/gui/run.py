@@ -535,10 +535,45 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def _packed_env_report() -> tuple[str, Optional[str]]:
+    """``(plan line, problem or None)`` about ``<env>.tar.zst`` (see ``gui.pack_env``)."""
+    import shutil
+
+    from inverse_design.gui import pack_env
+
+    env = pack_env.active_env()
+    if env is None:
+        return "", None
+    state = pack_env.status(env)
+    archive = pack_env.archive_path(env)
+    fix = "python -m inverse_design.gui.pack_env"
+    if state == "current":
+        return (
+            f"\nPython environment: {env}, packed ({archive.name}): jobs start from local disk",
+            None,
+        )
+    if state == "stale":
+        return "", (
+            f"{archive} is older than {env} (packages changed since it was packed), so Slurm "
+            f"jobs would run the old packages. Run '{fix}' again, or delete {archive.name} "
+            f"and its .json to use {env.name} directly."
+        )
+    if shutil.which("sbatch") is None:
+        return "", None
+    return (
+        f"\nTip: '{fix}' packs {env.name} so each Slurm job starts in seconds instead of "
+        "minutes (once, and again after installing packages).",
+        None,
+    )
+
+
 def dry_run_report(spec: RunSpec) -> tuple[bool, str]:
     """``(runnable, text)``: the plan of ``spec`` plus any problems (as ``--dry-run`` prints)."""
-    text = format_plan(spec)
+    line, packed_problem = _packed_env_report()
+    text = format_plan(spec) + line
     problems = check_spec(spec, need_java=True)
+    if packed_problem:
+        problems.append(packed_problem)
     if problems:
         return False, text + "\n\nProblems:\n" + "\n".join(f"  - {p}" for p in problems)
     return True, text + "\n\nOK: the setup is runnable."
