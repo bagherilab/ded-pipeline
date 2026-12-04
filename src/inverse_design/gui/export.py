@@ -239,11 +239,47 @@ def _sbatch_site_lines(cluster: ClusterSettings) -> str:
     return lines
 
 
+# After env.sh: if the Python environment was packed (python -m inverse_design.gui.pack_env),
+# unpack it once per node to local disk and run Python from there. On a cluster file system
+# the imports of a job take minutes; from local disk, seconds. Without the pack, or if
+# unpacking fails, the job uses the environment as it is.
+_FAST_START = r"""# Fast start: run Python from a node-local copy of the packed environment, if any
+# (made with: python -m inverse_design.gui.pack_env; see README.txt).
+_ded_env="${CONDA_PREFIX:-${VIRTUAL_ENV:-}}"
+if [ -n "$_ded_env" ] && [ -f "$_ded_env.tar.zst" ] && command -v zstd >/dev/null \
+        && command -v flock >/dev/null; then
+    _ded_root="${TMPDIR:-/tmp}/ded_env_$(id -un)"
+    _ded_local="$_ded_root/$(stat -c %Y-%s "$_ded_env.tar.zst")"
+    mkdir -p "$_ded_root" && (
+        set -o pipefail
+        flock 9
+        if [ ! -x "$_ded_local/bin/python" ]; then
+            _tmp="$(mktemp -d "$_ded_root/partial.XXXXXX")" || exit 1
+            if ! { zstd -d -q -c "$_ded_env.tar.zst" | tar -xf - -C "$_tmp" --strip-components=1 \
+                    && mv "$_tmp" "$_ded_local"; }; then
+                rm -rf "$_tmp"
+                exit 1
+            fi
+        fi
+        touch "$_ded_local"
+        # Copies of older packs that no job used for two days.
+        find "$_ded_root" -mindepth 1 -maxdepth 1 -type d ! -path "$_ded_local" -mtime +2 \
+            -exec rm -rf {} + 2>/dev/null
+        exit 0
+    ) 9>"$_ded_root/.lock"
+    if [ -x "$_ded_local/bin/python" ]; then
+        export PATH="$_ded_local/bin:$PATH"
+        echo "Python environment: $_ded_local (unpacked from $_ded_env.tar.zst)"
+    else
+        echo "warning: could not unpack $_ded_env.tar.zst; using $_ded_env (slower start)" >&2
+    fi
+fi
+"""
+
 _ENV_CHECK = (
     f'[ -f run_spec.json ] || {{ echo "Submit from the run directory (cd into it first)." >&2; '
     "exit 2; }\n"
-    f"source ./{ENV_FILENAME}\n"
-    "set -euo pipefail\n"
+    f"source ./{ENV_FILENAME}\n" + _FAST_START + "set -euo pipefail\n"
     'command -v java >/dev/null || { echo "java not found: fix env.sh" >&2; exit 2; }\n'
     'command -v python >/dev/null || { echo "python not found: fix env.sh" >&2; exit 2; }\n'
     'python -c "import inverse_design" 2>/dev/null || '
@@ -401,7 +437,10 @@ def _readme(spec: RunSpec) -> str:
         f"rsync -av <user>@<cluster>:<path>/<run name>/{spec.paths.output_dir}/final_* .\n"
         f"  Progress: cat {spec.paths.output_dir}/run_status.txt  (running, waiting, finished,\n"
         "  stopped or failed, with the reason). Logs go to slurm_logs/.\n"
-        f"  Edit {ENV_FILENAME} or the #SBATCH lines if a job fails.\n\n"
+        f"  Edit {ENV_FILENAME} or the #SBATCH lines if a job fails.\n"
+        "  Faster job starts: once per environment (and after installing packages), run\n"
+        "  'python -m inverse_design.gui.pack_env' with it activated; every job then runs\n"
+        "  Python from a copy on the node's local disk instead of the cluster file system.\n\n"
         "Setup\n"
         f"  {len(spec.parameters)} perturbed parameters, {len(spec.metrics)} target metrics "
         "(median or SD across seeds)\n"

@@ -239,7 +239,9 @@ metrics, and the files each step writes: [docs/gui.md](docs/gui.md).
 
 Once per cluster, install the package in a Python environment on `/gscratch`,
 which every compute node sees. Install it inside a short compute job, not on the
-login node (about 10 minutes; replace `<group>` and `<user>` as in Screen 3).
+login node (15–35 minutes, most of it `pack_env`, which packs the environment
+into one file so each job starts in seconds; replace `<group>` and `<user>` as in
+Screen 3).
 `srun` opens a shell on a compute node: wait for its prompt before you paste the
 lines after it, rather than pasting the block at once.
 
@@ -252,6 +254,7 @@ module load conda coenv/jdk/17.0.8
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
 python -m pip install -e ./ded-pipeline
 python -c "import inverse_design" && echo "installed"   # must print: installed
+python -m inverse_design.gui.pack_env   # faster job starts (5-25 min, once)
 exit
 ```
 
@@ -335,7 +338,8 @@ srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
 # on the compute node (wait for its prompt):
 module load conda coenv/jdk/17.0.8
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
-python -m pip install -e ./ded-pipeline && python -c "import inverse_design" && exit
+python -m pip install -e ./ded-pipeline && python -c "import inverse_design"
+python -m inverse_design.gui.pack_env && exit   # one file; jobs unpack it to local disk
 
 # per calibration: copy from your computer (runs/ must already exist), then on the cluster
 rsync -av ~/runs/my_calibration/ <user>@klone.hyak.uw.edu:/gscratch/<group>/<user>/runs/my_calibration/

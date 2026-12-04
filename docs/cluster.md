@@ -58,8 +58,20 @@ conda create -y -p $PWD/ded_env python=3.11
 conda activate $PWD/ded_env
 python -m pip install -e ./ded-pipeline
 python -c "import inverse_design" && java -version
+python -m inverse_design.gui.pack_env  # writes ded_env.tar.zst (5-25 minutes, see below)
 exit                                 # leave the compute job
 ```
+
+`pack_env` packs the environment into one file, `ded_env.tar.zst` (about 200 MB),
+next to `ded_env`. Every Slurm job of a run directory then unpacks it once per node
+to the node's local disk and runs Python from there: on Hyak, importing
+scikit-learn, scipy and pandas from `/gscratch` takes 2–3 minutes per job, from
+local disk about 3 seconds (plus about 10 seconds to unpack). Packing reads every
+file of the environment once, so it takes 5–25 minutes depending on how busy
+`/gscratch` is. Run it again after you install or upgrade packages; the dry run
+reports a pack that is older than the environment. `git pull` in `ded-pipeline`
+needs no new pack (the editable install reads the code from the clone). Without the
+file, jobs use `ded_env` directly, only slower.
 
 On Hyak, use the `conda` module for Python: the `coenv/python` modules lack
 `_ctypes`, so scipy fails to import in a venv built from them.
