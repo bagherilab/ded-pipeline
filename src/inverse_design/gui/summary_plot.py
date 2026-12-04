@@ -22,7 +22,8 @@ N_COLS = 4
 N_BINS = 20
 PARAM_COLOR = "#4C72B0"
 METRIC_COLOR = "#55A868"
-MARK_COLOR = "#C44E52"
+MARK_COLOR = "#C44E52"  # a metric's target
+TEMPLATE_COLOR = "#555555"  # a parameter's template value: a reference, not a target
 TITLE_FONTSIZE = 10
 # Characters of the 10-pt title that fit one inch of figure width (DejaVu Sans, with margin).
 TITLE_CHARS_PER_INCH = 11
@@ -89,10 +90,17 @@ def write_summary_figure(spec: RunSpec, particles: pd.DataFrame, out_path: Path)
         ax = axes[i // n_cols][i % n_cols]
         values = particles[p.label].to_numpy(dtype=float)
         _weighted_hist(ax, values, weights, PARAM_COLOR, (p.min, p.max))
-        ax.axvline(p.xml_value, color=MARK_COLOR, linestyle="--", linewidth=1.2)
+        ax.axvline(
+            p.xml_value,
+            color=TEMPLATE_COLOR,
+            linestyle=":",
+            linewidth=1.4,
+            label=f"template {p.xml_value:g}",
+        )
         ax.set_xlim(p.min, p.max)
         ax.set_title(p.label, fontsize=9)
-        ax.set_xlabel("value (red: template)", fontsize=8)
+        ax.set_xlabel("value", fontsize=8)
+        ax.legend(fontsize=7, frameon=False, loc="best")
 
     for j, m in enumerate(spec.metrics):
         k = n_rows_param * n_cols + j
@@ -100,9 +108,12 @@ def write_summary_figure(spec: RunSpec, particles: pd.DataFrame, out_path: Path)
         values = particles[m.name].to_numpy(dtype=float) if m.name in particles else np.array([])
         w = weights if values.size else np.array([])
         _weighted_hist(ax, values, w, METRIC_COLOR)
-        ax.axvline(m.target, color=MARK_COLOR, linestyle="--", linewidth=1.2)
-        ax.set_title(f"{m.name} (target {m.target:g})", fontsize=9)
-        ax.set_xlabel("metric value (red: target)", fontsize=8)
+        ax.axvline(
+            m.target, color=MARK_COLOR, linestyle="--", linewidth=1.2, label=f"target {m.target:g}"
+        )
+        ax.set_title(m.name, fontsize=9)
+        ax.set_xlabel("metric value", fontsize=8)
+        ax.legend(fontsize=7, frameon=False, loc="best")
 
     used = {(i // n_cols, i % n_cols) for i in range(len(spec.parameters))}
     used |= {
