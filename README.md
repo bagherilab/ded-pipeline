@@ -310,8 +310,9 @@ Candidate 1 lies within 10 % of every generating value, and its metrics within
 8 %).
 Candidate 2 fits about as well with a different `MIGRATORY_THRESHOLD_MU`: the
 metrics barely constrain it, which is the equifinality the paper describes.
-`final_summary.png` shows the weighted last generation, parameters (top, red:
-template value) and metrics (bottom, red: target):
+`final_summary.png` shows the weighted last generation: parameters on top (gray
+dotted line: the template value, a reference only) and metrics below (red dashed
+line: the target):
 
 ![final_summary.png of the worked example](docs/img/demo_final_summary.png)
 

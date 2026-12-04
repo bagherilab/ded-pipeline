@@ -197,8 +197,8 @@ to `slurm_run.sh` (every step job then e-mails; for the last one only, check
   particles for a 2D KDE, the file holds the highest-weight particle instead
   (`method` = `highest weight`).
 - `arcade_outputs/final_summary.png`: weighted histograms of every perturbed
-  parameter (over its prior range, template value marked) and of every target
-  metric (target marked).
+  parameter (over its prior range; gray dotted line: the template value, a
+  reference only) and of every target metric (red dashed line: the target).
 - Per generation: `iter_<g>/all_param_df.csv`, `final_metrics.csv`,
   `weights.csv`, `ess.json`, and the ARCADE outputs.
 
