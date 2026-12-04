@@ -10,6 +10,7 @@ shows a weighted particle set, not a calibrated posterior.
 from __future__ import annotations
 
 import math
+import textwrap
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,9 @@ N_BINS = 20
 PARAM_COLOR = "#4C72B0"
 METRIC_COLOR = "#55A868"
 MARK_COLOR = "#C44E52"
+TITLE_FONTSIZE = 10
+# Characters of the 10-pt title that fit one inch of figure width (DejaVu Sans, with margin).
+TITLE_CHARS_PER_INCH = 11
 
 
 def _finite(values: np.ndarray, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -43,6 +47,12 @@ def _weighted_hist(ax, values, weights, color, value_range=None) -> bool:
     return True
 
 
+def _wrap_title(sentences: list[str], fig_width: float) -> str:
+    """Break each sentence into lines that fit a figure ``fig_width`` inches wide."""
+    chars = max(20, int(fig_width * TITLE_CHARS_PER_INCH))
+    return "\n".join(line for s in sentences for line in textwrap.wrap(s, chars))
+
+
 def write_summary_figure(spec: RunSpec, particles: pd.DataFrame, out_path: Path) -> Path:
     """Write the summary PNG for ``particles`` (rows of final_particles.csv); return its path."""
     import matplotlib
@@ -57,9 +67,22 @@ def write_summary_figure(spec: RunSpec, particles: pd.DataFrame, out_path: Path)
     n_rows_param = math.ceil(len(spec.parameters) / n_cols)
     n_rows_metric = math.ceil(len(spec.metrics) / n_cols)
     n_rows = max(n_rows_param + n_rows_metric, 1)
-    height = 2.6 * n_rows + 0.8
+    fig_width = 3.4 * n_cols
+
+    g = int(particles["generation"].iloc[0]) if len(particles) else 0
+    _, w = _finite(weights, weights)
+    ess = effective_sample_size(w) if w.size else float("nan")
+    title = _wrap_title(
+        [
+            f"Generation-{g} particle set with random-forest weights "
+            f"({len(particles)} particles, ESS {ess:.1f})",
+            "Weights omit the proposal-density correction; not calibrated posterior probabilities.",
+        ],
+        fig_width,
+    )
+    height = 2.6 * n_rows + 0.4 + 0.2 * (title.count("\n") + 1)
     fig, axes = plt.subplots(
-        n_rows, n_cols, figsize=(3.4 * n_cols, height), squeeze=False, layout="constrained"
+        n_rows, n_cols, figsize=(fig_width, height), squeeze=False, layout="constrained"
     )
 
     for i, p in enumerate(spec.parameters):
@@ -94,15 +117,7 @@ def write_summary_figure(spec: RunSpec, particles: pd.DataFrame, out_path: Path)
                 axes[r][c].tick_params(labelsize=7)
                 axes[r][c].set_ylabel("weight", fontsize=8)
 
-    g = int(particles["generation"].iloc[0]) if len(particles) else 0
-    _, w = _finite(weights, weights)
-    ess = effective_sample_size(w) if w.size else float("nan")
-    fig.suptitle(
-        f"Generation-{g} particle set with random-forest weights "
-        f"({len(particles)} particles, ESS {ess:.1f})\n"
-        "Weights omit the proposal-density correction; not calibrated posterior probabilities.",
-        fontsize=10,
-    )
+    fig.suptitle(title, fontsize=TITLE_FONTSIZE)
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, dpi=150)
