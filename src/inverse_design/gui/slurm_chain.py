@@ -131,15 +131,35 @@ def run_node(spec_path: Path, generation: int, node: int, n_cpu: Optional[int] =
             continue
         if sim_dir.exists():  # partial output of an earlier, interrupted job
             shutil.rmtree(sim_dir)
+        core.metrics_cache_path(sim_dir).unlink(missing_ok=True)
         todo.append(i)
+    cpus = n_cpu or spec.hyperparameters.n_cpu
     if todo:
         core.simulate_particles(
             layout.iter_in(generation) / "inputs",
             layout.iter_out(generation),
             spec.resolve(spec.jar_path),
             todo,
-            n_cpu or spec.hyperparameters.n_cpu,
+            cpus,
         )
+    # This node's CPUs compute its simulations' metrics now; the step job only reads them.
+    builtin, custom = core.metric_requests(spec.metrics)
+    missing = [
+        i
+        for i in shares[node]
+        if not core.metrics_cache_path(layout.sim_dir(generation, i)).is_file()
+    ]
+    try:
+        core.cache_metrics(
+            [layout.sim_dir(generation, i) for i in missing],
+            [layout.input_xml(generation, i) for i in missing],
+            builtin,
+            spec.resolve(spec.custom_metrics_file),
+            custom,
+            cpus,
+        )
+    except RuntimeError as exc:  # a metric setup error: the step job reports it
+        print(f"warning: metrics not cached: {exc}", file=sys.stderr)
     return len(todo)
 
 

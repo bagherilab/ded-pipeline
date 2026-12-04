@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 import json
 import re
 from pathlib import Path
@@ -319,6 +321,55 @@ def test_step_cpus_do_not_change_the_node_split(tmp_path, fake, monkeypatch):
     assert load_spec(spec_path).hyperparameters.n_cpu == 2
 
 
+def test_nodes_compute_metrics_so_the_step_does_not(tmp_path, fake, monkeypatch):
+    """Each node computes its own simulations' metrics; the step only reads them."""
+    from inverse_design.gui import slurm_chain
+
+    sbatch = FakeSbatch()
+    monkeypatch.setattr(slurm_chain, "_sbatch", sbatch)
+    spec_path = _with_cluster(make_spec(tmp_path / "chain"), total_cpus=4)
+    assert _run_chain(spec_path, sbatch) == [0, 0, 0]
+    assert fake.metric_calls == len(fake.simulated) == 32  # once per simulation, in a node
+    cache = tmp_path / "chain" / "arcade_outputs" / "iter_1" / core.METRICS_CACHE_DIR
+    assert len(list(cache.glob("input_*.json"))) == 16
+
+    one_node = gui_run.run(load_spec(make_spec(tmp_path / "one")))
+    out = tmp_path / "chain" / "arcade_outputs"
+    pd.testing.assert_frame_equal(pd.read_csv(out / "final_particles.csv"), pd.read_csv(one_node))
+    for g in (0, 1):
+        pd.testing.assert_frame_equal(
+            pd.read_csv(out / f"iter_{g}" / "final_metrics.csv"),
+            pd.read_csv(tmp_path / "one" / "arcade_outputs" / f"iter_{g}" / "final_metrics.csv"),
+        )
+
+
+def test_metrics_cache_is_ignored_when_its_inputs_change(tmp_path, fake):
+    spec_path = make_spec(tmp_path / "run", n_generations=1)
+    spec = load_spec(spec_path)
+    layout = core.GuiRunLayout.from_spec(spec)
+    gui_run.run(spec, prepare_only=True)
+    fake.simulate(layout.iter_in(0) / "inputs", layout.iter_out(0), None, [1], 1)
+    builtin, custom = core.metric_requests(spec.metrics)
+    custom_file = spec.resolve(spec.custom_metrics_file)
+    folder, xml = layout.sim_dir(0, 1), layout.input_xml(0, 1)
+
+    def table():
+        return core.compute_metrics_table([folder], [xml], builtin, custom_file, custom, [], 1)
+
+    assert core.cache_metrics([folder], [xml], builtin, custom_file, custom, 1) == 1
+    calls = fake.metric_calls
+    first = table()
+    assert fake.metric_calls == calls  # read from the cache
+    custom_file.write_text(custom_file.read_text() + "# edited\n")
+    pd.testing.assert_frame_equal(table(), first)
+    assert fake.metric_calls == calls + 1  # the custom metrics changed: computed again
+    core.cache_metrics([folder], [xml], builtin, custom_file, custom, 1)
+    final = next(folder.glob("*.LOCATIONS.json"))
+    os.utime(final, ns=(final.stat().st_atime_ns, final.stat().st_mtime_ns + 10**9))
+    table()
+    assert fake.metric_calls == calls + 3  # the simulation output changed: computed again
+
+
 def test_node_skips_finished_and_reruns_partial(tmp_path, fake, monkeypatch):
     from inverse_design.gui import slurm_chain
 
@@ -333,7 +384,11 @@ def test_node_skips_finished_and_reruns_partial(tmp_path, fake, monkeypatch):
     partial = tmp_path / "run" / "arcade_outputs" / "iter_0" / "inputs" / "input_4"
     (partial / "values.json").unlink()  # a killed job left it unfinished
     (next(partial.glob("*.LOCATIONS.json"))).unlink()
+    cache = partial.parent.parent / core.METRICS_CACHE_DIR / "input_4.json"
+    assert cache.is_file()
+    calls = fake.metric_calls
     assert slurm_chain.run_node(spec_path, 0, 1) == 1
+    assert cache.is_file() and fake.metric_calls == calls + 1  # only the rerun is recomputed
     with pytest.raises(ValueError, match="2 nodes"):
         slurm_chain.run_node(spec_path, 0, 2)
 
