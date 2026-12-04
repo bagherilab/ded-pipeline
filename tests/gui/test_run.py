@@ -304,6 +304,21 @@ def test_slurm_chain_matches_one_node_run(tmp_path, fake, monkeypatch):
     pd.testing.assert_frame_equal(pd.read_csv(out / "final_particles.csv"), pd.read_csv(one_node))
 
 
+def test_step_cpus_do_not_change_the_node_split(tmp_path, fake, monkeypatch):
+    """slurm_run.sh passes the step job's own CPUs as --n-cpu; nodes keep the spec's n_cpu."""
+    from inverse_design.gui import slurm_chain
+
+    sbatch = FakeSbatch()
+    monkeypatch.setattr(slurm_chain, "_sbatch", sbatch)
+    spec_path = _with_cluster(make_spec(tmp_path / "run"), total_cpus=8)
+    spec = load_spec(spec_path)
+    spec.hyperparameters.n_cpu = 2  # 16 simulations, 8 CPUs at once: 4 nodes x 2 CPUs
+    save_spec(spec, spec_path)
+    assert gui_run.main([str(spec_path), "--slurm-step", "--n-cpu", "1", "-q"]) == 0
+    assert sbatch.calls[0][0] == "--array=0-3"
+    assert load_spec(spec_path).hyperparameters.n_cpu == 2
+
+
 def test_node_skips_finished_and_reruns_partial(tmp_path, fake, monkeypatch):
     from inverse_design.gui import slurm_chain
 

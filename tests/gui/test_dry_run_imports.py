@@ -35,7 +35,7 @@ print(json.dumps({"code": code, "loaded": loaded}))
 """
 
 
-def test_dry_run_loads_no_heavy_modules(tmp_path):
+def _export(tmp_path: Path) -> Path:
     (tmp_path / "arcade.jar").write_bytes(b"")  # exists, so the plugin checks run too
     spec = export.build_spec(
         template_path=SAMPLE,
@@ -52,7 +52,11 @@ def test_dry_run_loads_no_heavy_modules(tmp_path):
         hyperparameters=Hyperparameters(n_particles=16, n_generations=2),
         paths=RunPaths("in", "out"),
     )
-    spec_path = export.export_run(spec, tmp_path / "run", SAMPLE)
+    return export.export_run(spec, tmp_path / "run", SAMPLE)
+
+
+def test_dry_run_loads_no_heavy_modules(tmp_path):
+    spec_path = _export(tmp_path)
     out = subprocess.run(
         [sys.executable, "-c", PROBE, str(spec_path), json.dumps(HEAVY)],
         capture_output=True,
@@ -62,4 +66,38 @@ def test_dry_run_loads_no_heavy_modules(tmp_path):
     )
     result = json.loads(out.stdout.strip().splitlines()[-1])
     assert result["code"] in (0, 2)  # 2 when this machine has no Java: still a dry run
+    assert result["loaded"] == []
+
+
+STEP_PROBE = """
+import json, sys
+from inverse_design.gui import run
+code = run.main([sys.argv[1], "--prepare-only", "-q"])
+loaded = sorted({m for m in sys.modules for h in json.loads(sys.argv[2])
+                 if m == h or m.startswith(h + ".")})
+print(json.dumps({"code": code, "loaded": loaded}))
+"""
+# Plotting and the paper's analysis code: a Slurm step job needs none of them until the
+# last generation's summary figure, and each costs seconds to minutes on a cluster file system.
+STEP_UNNEEDED = (
+    "matplotlib",
+    "seaborn",
+    "networkx",
+    "inverse_design.rf.arcade_example",
+    "inverse_design.analyze.simplify_model",
+    "inverse_design.analyze.lr_predictor",
+)
+
+
+def test_step_job_imports_no_plotting_or_analysis_modules(tmp_path):
+    spec_path = _export(tmp_path)
+    out = subprocess.run(
+        [sys.executable, "-c", STEP_PROBE, str(spec_path), json.dumps(STEP_UNNEEDED)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=300,
+    )
+    result = json.loads(out.stdout.strip().splitlines()[-1])
+    assert result["code"] == 0, out.stderr[-2000:]
     assert result["loaded"] == []

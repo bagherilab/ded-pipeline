@@ -5,7 +5,8 @@ and replaces only the ARCADE-specific steps: writing input XMLs from a generic t
 running the simulations, and reading metrics/parameters from the GUI's metric plugin.
 ``fit``, ``_build_rf_model`` (DRF), ``_compute_weights``, ``_remove_invalid_rows``,
 ``normalize_statistics`` and the weights/ESS provenance are inherited unchanged; the
-perturbation kernel is the paper's ``arcade_example.perturbation_kernel`` and generation 0
+perturbation kernel is the paper's (``rf.perturbation.perturbation_kernel``, re-exported by
+``arcade_example``) and generation 0
 uses the paper's Sobol helper.
 
 The result of a run is a generation-N particle set with random-forest weights. The sampler

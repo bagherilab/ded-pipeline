@@ -37,7 +37,7 @@ class GuiABCSMCRF(ABCSMCRF):
         prepare_only: bool = False,
         n_cpu: Optional[int] = None,
     ):
-        from inverse_design.rf.arcade_example import perturbation_kernel
+        from inverse_design.rf.perturbation import perturbation_kernel
 
         hp = spec.hyperparameters
         param_ranges = {p.label: (float(p.min), float(p.max)) for p in spec.parameters}

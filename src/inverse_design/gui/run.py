@@ -381,7 +381,6 @@ def _run(
     _write_run_metadata(spec, layout)
     write_status(layout, "running", "starting" + (" (--prepare-only)" if prepare_only else ""))
 
-    from inverse_design.rf import arcade_example  # noqa: F401  (seeds np.random on import)
     from inverse_design.utils import create_input_files as cif
 
     hp = spec.hyperparameters
@@ -526,7 +525,12 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="(slurm_run.sh) prepare the next generation and submit its node jobs",
     )
-    p.add_argument("--n-cpu", type=int, default=None, help="override the spec's n_cpu")
+    p.add_argument(
+        "--n-cpu",
+        type=int,
+        default=None,
+        help="override the spec's n_cpu (with --slurm-step: the step job's own CPUs only)",
+    )
     p.add_argument("-q", "--quiet", action="store_true", help="only log warnings")
     return p
 
@@ -559,7 +563,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.n_cpu < 1:
             print("error: --n-cpu must be at least 1", file=sys.stderr)
             return 2
-        spec.hyperparameters.n_cpu = args.n_cpu
+        if not args.slurm_step:  # a step keeps n_cpu: the node jobs' size, not its own
+            spec.hyperparameters.n_cpu = args.n_cpu
 
     if args.dry_run:
         ok, text = dry_run_report(spec)
@@ -576,6 +581,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             run(
                 spec,
                 prepare_only=True,
+                n_cpu=args.n_cpu,
                 on_prepared=lambda stop: slurm_chain.submit_generation(spec, stop),
             )
         else:

@@ -118,7 +118,7 @@ squeue -u $USER                      # ded_step, then ded_node (one per node), t
 cat arcade_outputs/run_status.txt    # what the run is doing now
 ```
 
-`slurm_run.sh` is a short *step* job. It computes the metrics and random-forest
+`slurm_run.sh` is a short *step* job on 4 CPUs. It computes the metrics and random-forest
 weights of the generation that just finished, writes the next generation's ARCADE
 inputs, and submits them as one Slurm array of node jobs (`slurm_array.sh`, *CPUs
 per node* CPUs each, up to *Total CPUs at once* in all) together with the next

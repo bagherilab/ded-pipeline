@@ -284,7 +284,10 @@ def test_cluster_settings_fill_the_slurm_files(tmp_path, template_writer):
     for text in (run_text, array_text, one_text):
         assert "#SBATCH --account=cheme\n" in text and "#SBATCH --partition=compute\n" in text
         assert "#SBATCH --mem-per-cpu=8G\n" in text and "source ./env.sh" in text
+    for text in (array_text, one_text):
         assert "--cpus-per-task=8\n" in text  # n_cpu = CPUs per node
+    # The step only fits the random forest and writes inputs: a few CPUs queue sooner.
+    assert f"--cpus-per-task={export.STEP_CPUS}\n" in run_text and export.STEP_CPUS < 8
     assert "#SBATCH --time=01:00:00\n" in run_text and "#SBATCH --time=01:00:00\n" in array_text
     assert "#SBATCH --time=2-00:00:00\n" in one_text
     assert "up to 13 node jobs" in run_text  # 100 CPUs at once in nodes of 8
