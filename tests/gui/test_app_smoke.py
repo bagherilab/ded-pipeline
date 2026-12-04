@@ -270,11 +270,19 @@ def test_env_setup_is_prefilled_and_follows_account(qapp, dialogs):
         "conda activate /gscratch/<group>/<user>/ded_env"
     )
     assert gui_app.env_setup_warnings(text)  # placeholders until both fields are set
-    window.account_edit.setText("cheme")
-    assert window.env_edit.toPlainText().endswith("/gscratch/cheme/<user>/ded_env")
-    window.cluster_user_edit.setText("chiu")  # the folder, not necessarily the login name
+    window.account_edit.setText("otherlab")
+    assert window.env_edit.toPlainText().endswith("/gscratch/otherlab/<user>/ded_env")
+    window.cluster_user_edit.setText("someone")  # the folder, not necessarily the login name
     text = window.env_edit.toPlainText()
-    assert text.endswith("/gscratch/cheme/chiu/ded_env")
+    assert text.endswith("/gscratch/otherlab/someone/ded_env")
+    assert gui_app.env_setup_warnings(text) == []
+
+    # cheme shares one environment: the folder does not change it
+    window.account_edit.setText("cheme")
+    assert window.env_edit.toPlainText().endswith("conda activate /gscratch/cheme/chiu/ded_env")
+    window.cluster_user_edit.setText("chiu")
+    text = window.env_edit.toPlainText()
+    assert text.endswith("conda activate /gscratch/cheme/chiu/ded_env")
     assert gui_app.env_setup_warnings(text) == []
     settings = window.cluster_settings()
     assert settings.env_setup == text and settings.user == "chiu"

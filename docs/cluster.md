@@ -38,7 +38,10 @@ The commands below use UW Hyak (`klone`);
 replace `<user>`, `<group>` (your Slurm account, listed by `hyakalloc`) and the
 `module load` line for another cluster. Every command was tested on Hyak.
 
-**1. Install the package on the cluster (once).** Use a filesystem the compute
+**1. Install the package on the cluster (once).** Members of the Hyak account
+`cheme` skip this step: the lab's shared environment, `/gscratch/cheme/chiu/ded_env`
+(installed and packed as below), is what the GUI fills in for Account `cheme`;
+steps 2 to 6 are the same for everyone. Everyone else: use a filesystem the compute
 nodes can read (on Hyak `/gscratch`, not `/tmp`). Any Python >= 3.11 and
 Java >= 11 work (Hyak's module is Java 17, as in the paper's runs). Install inside
 a short compute job: on a Hyak login node the same `pip install` takes hours on
@@ -83,13 +86,13 @@ Hyak:
 |---|---|
 | CPUs per node (DED box) | `32`: the CPUs one node job uses (Hyak's `compute` nodes have 40 cores; 32 is known to work) |
 | Account | `<group>` |
-| Cluster folder | `<user>`: your folder under `/gscratch/<group>/` (where `ded_env` is) |
+| Cluster folder | `<user>`: your folder under `/gscratch/<group>/` (where `ded_env` is; not used for `cheme`) |
 | Partition | `compute` |
 | Total CPUs at once | `128`: how many CPUs one generation uses, in nodes of *CPUs per node* (128 = 4 nodes x 32). `hyakalloc` shows your account's free CPUs; asking for more than are free makes the jobs wait in the queue |
 | Time limit, one node job | `08:00:00`: one node's share of a generation, and each step between generations |
 | Time limit, one-node run | `1-00:00:00`: the whole calibration with `slurm_one_node.sh` |
 | Memory per CPU | `4G` |
-| Environment setup | `module load coenv/jdk/17.0.8`<br>`command -v conda >/dev/null \|\| module load conda`<br>`conda activate /gscratch/<group>/<user>/ded_env` (prefilled from Account and Cluster folder) |
+| Environment setup | `module load coenv/jdk/17.0.8`<br>`command -v conda >/dev/null \|\| module load conda`<br>`conda activate /gscratch/<group>/<user>/ded_env` (prefilled from Account and Cluster folder; for Account `cheme`, the shared `/gscratch/cheme/chiu/ded_env`) |
 
 Environment setup is prefilled for the Hyak layout of step 1; check that the path
 is where you created `ded_env`. The GUI warns while it is empty or still holds
