@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from PySide6.QtCore import QThread, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QGuiApplication
+from PySide6.QtGui import QAction, QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -1654,10 +1654,53 @@ class ArcadeSetupWindow(QMainWindow):
         super().closeEvent(event)
 
 
+def use_light_theme(app: QApplication) -> None:
+    """Draw the GUI light whatever the system appearance (e.g. macOS dark mode).
+
+    The window's style sheets give its panels fixed light backgrounds; under a dark
+    system theme Qt would otherwise draw white text and black inputs on them.
+    """
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):  # Qt >= 6.8: native widgets follow it
+        hints.setColorScheme(Qt.ColorScheme.Light)
+        return
+    # Qt < 6.8: native styles ignore an app-set palette, and Fusion's standard
+    # palette follows the system's dark mode, so spell out a light one.
+    app.setStyle("Fusion")
+    role, group = QPalette.ColorRole, QPalette.ColorGroup
+    palette = QPalette()
+    for r, color in (
+        (role.Window, "#efefef"),
+        (role.WindowText, "black"),
+        (role.Base, "white"),
+        (role.AlternateBase, "#f7f7f7"),
+        (role.Text, "black"),
+        (role.Button, "#efefef"),
+        (role.ButtonText, "black"),
+        (role.BrightText, "white"),
+        (role.Light, "white"),
+        (role.Midlight, "#e3e3e3"),
+        (role.Mid, "#b8b8b8"),
+        (role.Dark, "#9f9f9f"),
+        (role.Shadow, "#767676"),
+        (role.Highlight, "#308cc6"),
+        (role.HighlightedText, "white"),
+        (role.ToolTipBase, "#ffffdc"),
+        (role.ToolTipText, "black"),
+        (role.PlaceholderText, "#8a8a8a"),
+        (role.Link, "#0000ff"),
+    ):
+        palette.setColor(r, QColor(color))
+    for r in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(group.Disabled, r, QColor("#8a8a8a"))
+    app.setPalette(palette)
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """Launch the GUI; an optional argument opens a template (.xml) or run_spec.json."""
     args = list(sys.argv[1:] if argv is None else argv)
     app = QApplication.instance() or QApplication(sys.argv[:1])
+    use_light_theme(app)
     window = ArcadeSetupWindow()
     window.show()
     if args:
