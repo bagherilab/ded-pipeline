@@ -130,9 +130,10 @@ before you start a run. The targets in the screenshots are illustrative.
 
 These optional settings control the DED search, not a single simulation:
 particles per generation, number of generations, random-forest settings
-(`n_trees`, `min_samples_leaf`), `random_state`, and *CPUs per node* (`n_cpu`:
+(`n_trees`, `min_samples_leaf`), `random_state`, *CPUs per node* (`n_cpu`:
 the ARCADE simulations one node job runs at once, 32 on Hyak; on your computer,
-the simulations run at once). The defaults are the
+the simulations run at once), and *Java heap (-Xmx)* (blank by default: JVM
+default heap; set e.g. `4096m` if ARCADE needs more memory). The defaults are the
 paper's ARCADE calibration; fewer particles finish sooner but fit less closely
 (the README's worked example uses 128 to finish in about 36 minutes). Choose a run directory and click *Export run directory*; *Dry run*
 then checks the exported directory (Java, JAR, template, metrics) and shows the

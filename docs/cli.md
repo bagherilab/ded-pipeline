@@ -131,6 +131,7 @@ mkdir -p $ARCADE_OUTPUT/run_default/inputs/input_1
 java -Djava.awt.headless=true -cp "$ARCADE_JAR" arcade.core.ARCADE patch \
     $ARCADE_INPUTS/run_default/inputs/input_1.xml \
     $ARCADE_OUTPUT/run_default/inputs/input_1
+# Optional heap: add -Xmx4096m after java, or set java_xmx / DED_JAVA_XMX below.
 ```
 Expected output in `$ARCADE_OUTPUT/run_default/inputs/input_1/`:
 - `combined_grid_<seed>_<tick>.CELLS.json` and `.LOCATIONS.json` for seeds
@@ -147,6 +148,7 @@ run_simulations(
     output_dir='$ARCADE_OUTPUT/run_default',
     jar_path='$REPO/src/inverse_design/models/arcade-logging-necrotic.jar',
     max_workers=4,
+    # java_xmx='4096m',  # optional; or set DED_JAVA_XMX / run_spec.json java_xmx
 )"
 ```
 Expected output: one `$ARCADE_OUTPUT/run_default/inputs/input_<i>/` folder per input,

@@ -389,9 +389,18 @@ def write_generation_inputs(
 
 
 def simulate_particles(
-    inputs_dir: Path, output_dir: Path, jar_path: Path, indices: Sequence[int], n_cpu: int
+    inputs_dir: Path,
+    output_dir: Path,
+    jar_path: Path,
+    indices: Sequence[int],
+    n_cpu: int,
+    java_xmx: Optional[str] = None,
 ) -> None:
-    """Run ARCADE for ``inputs_dir/input_<i>.xml`` (i in ``indices``) via the paper's runner."""
+    """Run ARCADE for ``inputs_dir/input_<i>.xml`` (i in ``indices``) via the paper's runner.
+
+    ``java_xmx`` is forwarded as ``-Xmx`` (e.g. ``4096m``). ``None`` leaves the
+    choice to ``run_simulations`` / ``$DED_JAVA_XMX``.
+    """
     problem = java_problem()
     if problem is not None:
         raise RuntimeError(problem)
@@ -410,6 +419,7 @@ def simulate_particles(
             jar_path=str(jar_path),
             max_workers=n_cpu,
             running_index=list(indices),
+            java_xmx=java_xmx,
         )
     finally:
         if restore:

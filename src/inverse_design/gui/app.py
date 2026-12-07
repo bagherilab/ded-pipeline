@@ -52,6 +52,8 @@ from PySide6.QtWidgets import (
 from inverse_design.gui import constraints, export, metrics_plugin, xml_template
 from inverse_design.gui.spec import (
     ClusterSettings,
+    DEFAULT_JAVA_XMX,
+    EXAMPLE_JAVA_XMX,
     SPEC_FILENAME,
     DetectedParam,
     Hyperparameters,
@@ -1251,6 +1253,14 @@ class ArcadeSetupWindow(QMainWindow):
         self.subsample_spin.setToolTip("Fixed at 0.5 by the current DRF implementation.")
         self.random_state_spin = spin(hp.random_state, 0, 2**31 - 1)
         self.cpu_spin = spin(hp.n_cpu, 1, 4096)
+        self.java_xmx_edit = QLineEdit(DEFAULT_JAVA_XMX or "")
+        self.java_xmx_edit.setPlaceholderText(f"e.g. {EXAMPLE_JAVA_XMX} (blank = JVM default)")
+        self.java_xmx_edit.setToolTip(
+            "Heap passed to each ARCADE process as -Xmx (written to run_spec.json as "
+            f"java_xmx). Leave blank for the JVM default (or set DED_JAVA_XMX). "
+            f"Example: {EXAMPLE_JAVA_XMX} to match a 4G mem-per-cpu allocation."
+        )
+        self.java_xmx_edit.textChanged.connect(self.refresh_validation)
         self.rf_combo = QComboBox()
         # The RF (per-parameter regressor) branch of ABCSMCRF is not usable for
         # ARCADE runs yet; the runner rejects it, so only DRF is offered.
@@ -1265,6 +1275,7 @@ class ArcadeSetupWindow(QMainWindow):
             ("subsample_ratio", self.subsample_spin),
             ("random_state", self.random_state_spin),
             ("CPUs per node (n_cpu)", self.cpu_spin),
+            ("Java heap (-Xmx)", self.java_xmx_edit),
             ("Random-forest type", self.rf_combo),
         ):
             form.addRow(label, widget)
@@ -1498,6 +1509,7 @@ class ArcadeSetupWindow(QMainWindow):
             custom_metrics_file=self.custom_file,
             cluster=self.cluster_settings(),
             analysis_code=self.analysis_code,
+            java_xmx=self.java_xmx_edit.text().strip() or None,
         )
         for problem in spec.validate():
             if problem not in problems:
@@ -1625,6 +1637,7 @@ class ArcadeSetupWindow(QMainWindow):
         self._refresh_metric_count()
         self.set_hyperparameters(spec.hyperparameters)
         self.set_cluster_settings(spec.cluster)
+        self.java_xmx_edit.setText(spec.java_xmx or "")
         self.input_dir_edit.setText(spec.paths.input_dir)
         self.output_dir_edit.setText(spec.paths.output_dir)
         if spec.base_dir is not None:

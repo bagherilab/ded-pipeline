@@ -141,6 +141,7 @@ def run_node(spec_path: Path, generation: int, node: int, n_cpu: Optional[int] =
             spec.resolve(spec.jar_path),
             todo,
             cpus,
+            java_xmx=spec.java_xmx,
         )
     # This node's CPUs compute its simulations' metrics now; the step job only reads them.
     builtin, custom = core.metric_requests(spec.metrics)

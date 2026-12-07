@@ -13,6 +13,7 @@ Relative paths inside a spec are resolved against the directory that holds the
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Literal, Optional
@@ -21,6 +22,11 @@ SPEC_VERSION = 1
 SPEC_FILENAME = "run_spec.json"
 TEMPLATE_FILENAME = "template.xml"
 CUSTOM_METRICS_FILENAME = "custom_metrics.py"
+# Default ARCADE JVM heap (``-Xmx``): None omits ``-Xmx`` (JVM default).
+DEFAULT_JAVA_XMX: Optional[str] = None
+# Example size shown in GUI placeholders and validation messages.
+EXAMPLE_JAVA_XMX = "4096m"
+_JAVA_XMX_RE = re.compile(r"^[0-9]+[kKmMgG]?$")
 
 # Distribution fields that a parameter reference may point at.
 DistField = Literal["MU", "SIGMA", "MIN", "MAX"]
@@ -221,6 +227,9 @@ class RunSpec:
     # custom_metrics.py on export (then stored as names relative to the run dir).
     analysis_code: list[str] = field(default_factory=list)
     cluster: ClusterSettings = field(default_factory=ClusterSettings)
+    # Passed to each ARCADE process as ``-Xmx<value>``. Empty / None: omit ``-Xmx``
+    # (JVM default), unless ``DED_JAVA_XMX`` is set in the environment.
+    java_xmx: Optional[str] = DEFAULT_JAVA_XMX
     model: Literal["arcade"] = "arcade"
     version: int = SPEC_VERSION
     # Directory holding run_spec.json; set by load_spec, not serialized.
@@ -267,6 +276,9 @@ class RunSpec:
         if not 0 < hp.subsample_ratio <= 1:
             problems.append("Subsample ratio must be in (0, 1].")
         problems += self.cluster.problems()
+        xmx_problem = java_xmx_problem(self.java_xmx)
+        if xmx_problem is not None:
+            problems.append(xmx_problem)
         return problems
 
     def to_dict(self) -> dict:
@@ -290,10 +302,27 @@ class RunSpec:
             custom_metrics_file=d.get("custom_metrics_file"),
             analysis_code=list(d.get("analysis_code", [])),
             cluster=ClusterSettings(**d.get("cluster", {})),
+            java_xmx=d["java_xmx"] if "java_xmx" in d else DEFAULT_JAVA_XMX,
             model=d.get("model", "arcade"),
             version=d.get("version", SPEC_VERSION),
             base_dir=base_dir,
         )
+
+
+def java_xmx_problem(value: Optional[str]) -> Optional[str]:
+    """Why ``java_xmx`` is invalid, or None (blank means omit ``-Xmx``)."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.lower().startswith("-xmx"):
+        text = text[4:].strip()
+    if any(ch.isspace() for ch in text) or "#" in text:
+        return f"Java heap (-Xmx) must be one word (e.g. {EXAMPLE_JAVA_XMX}), got {value!r}."
+    if not _JAVA_XMX_RE.fullmatch(text):
+        return f"Java heap (-Xmx) must look like {EXAMPLE_JAVA_XMX} or 4g, got {value!r}."
+    return None
 
 
 def save_spec(spec: RunSpec, path: Path) -> None:

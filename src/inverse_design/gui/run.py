@@ -215,6 +215,7 @@ def format_plan(spec: RunSpec) -> str:
         f"  template      {spec.resolve(spec.template_path)}",
         f"  ARCADE JAR    {spec.resolve(spec.jar_path)}",
         f"  java          {java or 'NOT FOUND'}",
+        f"  java -Xmx     {spec.java_xmx or 'JVM default (unset; override with DED_JAVA_XMX)'}",
     ]
     if spec.custom_metrics_file:
         lines.append(f"  custom file   {spec.resolve(spec.custom_metrics_file)}")
