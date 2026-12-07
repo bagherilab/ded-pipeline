@@ -88,6 +88,37 @@ def fake_backend(monkeypatch):
     return detected
 
 
+def test_light_theme_under_dark_system(qapp, monkeypatch):
+    """macOS dark mode must not draw white text on the GUI's light panels."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QPalette
+
+    class Hints:  # Qt >= 6.8 (the offscreen platform ignores a real request)
+        requested = None
+
+        def setColorScheme(self, scheme):  # noqa: N802 - Qt API
+            self.requested = scheme
+
+    hints = Hints()
+    with monkeypatch.context() as m:
+        m.setattr(qapp, "styleHints", lambda: hints)
+        gui_app.use_light_theme(qapp)
+    assert hints.requested == Qt.ColorScheme.Light
+
+    style, palette = qapp.style().name(), qapp.palette()
+    try:
+        monkeypatch.setattr(qapp, "styleHints", lambda: object())  # Qt < 6.8
+        gui_app.use_light_theme(qapp)
+        assert qapp.style().name().lower() == "fusion"
+        for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text):
+            assert qapp.palette().color(role).lightness() < 64
+        for role in (QPalette.ColorRole.Window, QPalette.ColorRole.Base):
+            assert qapp.palette().color(role).lightness() > 200
+    finally:
+        qapp.setStyle(style)
+        qapp.setPalette(palette)
+
+
 def test_pages_switch(qapp, dialogs):
     window = gui_app.ArcadeSetupWindow()
     window.show()

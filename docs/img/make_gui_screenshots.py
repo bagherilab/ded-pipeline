@@ -47,6 +47,7 @@ def main(out_dir: Path) -> None:
         setattr(QMessageBox, kind, staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes))
 
     qapp = QApplication.instance() or QApplication([])
+    gui_app.use_light_theme(qapp)
     w = gui_app.ArcadeSetupWindow()
     w.resize(1280, 880)
     w.show()
