@@ -57,7 +57,10 @@ class FakeArcade:
             f"<!--{json.dumps(dict(values))}--></set>\n"
         )
 
-    def simulate(self, inputs_dir, output_dir, jar_path, indices, n_cpu) -> None:
+    def simulate(
+        self, inputs_dir, output_dir, jar_path, indices, n_cpu, java_xmx=None
+    ) -> None:
+        self.last_java_xmx = java_xmx
         for i in indices:
             xml = (Path(inputs_dir) / f"input_{i}.xml").read_text()
             values = json.loads(re.search(r"<!--(.*)-->", xml).group(1))
@@ -408,6 +411,7 @@ def test_slurm_chain_stops_when_simulations_keep_failing(tmp_path, fake, monkeyp
 
 def test_dry_run_report(tmp_path, fake):
     ok, text = gui_run.dry_run_report(load_spec(make_spec(tmp_path / "run")))
+    assert "java -Xmx" in text
     assert ok and "CELL_VOLUME_MU" in text and text.endswith("OK: the setup is runnable.")
 
 
