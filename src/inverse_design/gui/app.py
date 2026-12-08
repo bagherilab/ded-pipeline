@@ -63,6 +63,7 @@ from inverse_design.gui.spec import (
     RunPaths,
     RunSpec,
     SimulationSettings,
+    java_xmx_warning,
 )
 
 TICKS_PER_DAY = 1440  # 1 ARCADE tick = 1 minute
@@ -115,6 +116,13 @@ TOTAL_CPUS_NOTE = (
     "How many CPUs one generation uses at once, in node jobs of 'CPUs per node' CPUs "
     "(left). More CPUs finish a generation sooner but wait longer in the queue; on Hyak, "
     "hyakalloc shows your account's free CPUs."
+)
+JAVA_XMX_NOTE = (
+    "Largest heap of each ARCADE simulation, passed to java as -Xmx (here and on Slurm). "
+    "Blank leaves the JVM default, a quarter of the memory java sees; on a Slurm node that "
+    "is often the whole job's memory, for every simulation at once, so large simulations "
+    "(e.g. with vasculature) can exhaust it together. Set a heap below Memory per CPU, "
+    f"e.g. {EXAMPLE_JAVA_XMX} with 4G."
 )
 ENV_PLACEHOLDER = (
     "e.g. (Hyak)\nmodule load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
@@ -1253,14 +1261,6 @@ class ArcadeSetupWindow(QMainWindow):
         self.subsample_spin.setToolTip("Fixed at 0.5 by the current DRF implementation.")
         self.random_state_spin = spin(hp.random_state, 0, 2**31 - 1)
         self.cpu_spin = spin(hp.n_cpu, 1, 4096)
-        self.java_xmx_edit = QLineEdit(DEFAULT_JAVA_XMX or "")
-        self.java_xmx_edit.setPlaceholderText(f"e.g. {EXAMPLE_JAVA_XMX} (blank = JVM default)")
-        self.java_xmx_edit.setToolTip(
-            "Heap passed to each ARCADE process as -Xmx (written to run_spec.json as "
-            f"java_xmx). Leave blank for the JVM default (or set DED_JAVA_XMX). "
-            f"Example: {EXAMPLE_JAVA_XMX} to match a 4G mem-per-cpu allocation."
-        )
-        self.java_xmx_edit.textChanged.connect(self.refresh_validation)
         self.rf_combo = QComboBox()
         # The RF (per-parameter regressor) branch of ABCSMCRF is not usable for
         # ARCADE runs yet; the runner rejects it, so only DRF is offered.
@@ -1275,7 +1275,6 @@ class ArcadeSetupWindow(QMainWindow):
             ("subsample_ratio", self.subsample_spin),
             ("random_state", self.random_state_spin),
             ("CPUs per node (n_cpu)", self.cpu_spin),
-            ("Java heap (-Xmx)", self.java_xmx_edit),
             ("Random-forest type", self.rf_combo),
         ):
             form.addRow(label, widget)
@@ -1353,6 +1352,9 @@ class ArcadeSetupWindow(QMainWindow):
         self.job_time_edit = QLineEdit(defaults.job_time)
         self.task_time_edit = QLineEdit(defaults.task_time)
         self.mem_edit = QLineEdit(defaults.mem_per_cpu)
+        self.java_xmx_edit = QLineEdit(DEFAULT_JAVA_XMX or "")
+        self.java_xmx_edit.setPlaceholderText(f"e.g. {EXAMPLE_JAVA_XMX} (blank = JVM default)")
+        self.java_xmx_edit.setToolTip(JAVA_XMX_NOTE)
         # Prefilled with the README's Hyak setup; follows the Account field until edited.
         self._auto_env = default_env_setup(defaults.account, defaults.user)
         self.env_edit = QPlainTextEdit(defaults.env_setup or self._auto_env)
@@ -1371,6 +1373,7 @@ class ArcadeSetupWindow(QMainWindow):
             ("Time limit, one node job", self.task_time_edit),
             ("Time limit, one-node run (slurm_one_node.sh)", self.job_time_edit),
             ("Memory per CPU", self.mem_edit),
+            ("Java heap per simulation (-Xmx)", self.java_xmx_edit),
             ("Environment setup (env.sh)", self.env_edit),
         ):
             form.addRow(label, widget)
@@ -1520,6 +1523,9 @@ class ArcadeSetupWindow(QMainWindow):
         problems += order_problems
         warnings += order_warnings + constraints.simulation_warnings(spec.simulation)
         warnings += env_setup_warnings(spec.cluster.env_setup)
+        heap_warning = java_xmx_warning(spec.java_xmx, spec.cluster.mem_per_cpu)
+        if heap_warning is not None:
+            warnings.append(heap_warning)
         return spec, problems, warnings
 
     def refresh_validation(self, *_args) -> None:

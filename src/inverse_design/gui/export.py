@@ -34,6 +34,7 @@ from inverse_design.gui.spec import (
     DEFAULT_JAVA_XMX,
     SPEC_FILENAME,
     ClusterSettings,
+    normalize_java_xmx,
     TEMPLATE_FILENAME,
     Hyperparameters,
     MetricSpec,
@@ -99,8 +100,8 @@ def build_spec(
 ) -> RunSpec:
     """Assemble a RunSpec from GUI state (source paths, not yet the run-dir copies).
 
-    ``java_xmx`` is the ARCADE ``-Xmx`` size (default ``None`` / blank: omit
-    ``-Xmx`` and use the JVM default, unless ``DED_JAVA_XMX`` is set).
+    ``java_xmx`` is the ARCADE ``-Xmx`` size, stored without the ``-Xmx`` prefix
+    (None or blank: omit ``-Xmx`` and use the JVM default heap).
     """
     return RunSpec(
         template_path=str(template_path),
@@ -113,7 +114,7 @@ def build_spec(
         custom_metrics_file=str(custom_metrics_file) if custom_metrics_file else None,
         analysis_code=[str(c) for c in analysis_code],
         cluster=cluster or ClusterSettings(),
-        java_xmx=(java_xmx.strip() if isinstance(java_xmx, str) else java_xmx) or None,
+        java_xmx=normalize_java_xmx(java_xmx),
     )
 
 

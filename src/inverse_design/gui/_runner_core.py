@@ -398,8 +398,7 @@ def simulate_particles(
 ) -> None:
     """Run ARCADE for ``inputs_dir/input_<i>.xml`` (i in ``indices``) via the paper's runner.
 
-    ``java_xmx`` is forwarded as ``-Xmx`` (e.g. ``4096m``). ``None`` leaves the
-    choice to ``run_simulations`` / ``$DED_JAVA_XMX``.
+    ``java_xmx`` is forwarded as ``-Xmx`` (e.g. ``3g``); None uses the JVM default heap.
     """
     problem = java_problem()
     if problem is not None:

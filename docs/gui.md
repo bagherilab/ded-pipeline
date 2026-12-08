@@ -130,10 +130,9 @@ before you start a run. The targets in the screenshots are illustrative.
 
 These optional settings control the DED search, not a single simulation:
 particles per generation, number of generations, random-forest settings
-(`n_trees`, `min_samples_leaf`), `random_state`, *CPUs per node* (`n_cpu`:
+(`n_trees`, `min_samples_leaf`), `random_state`, and *CPUs per node* (`n_cpu`:
 the ARCADE simulations one node job runs at once, 32 on Hyak; on your computer,
-the simulations run at once), and *Java heap (-Xmx)* (blank by default: JVM
-default heap; set e.g. `4096m` if ARCADE needs more memory). The defaults are the
+the simulations run at once). The defaults are the
 paper's ARCADE calibration; fewer particles finish sooner but fit less closely
 (the README's worked example uses 128 to finish in about 36 minutes). Choose a run directory and click *Export run directory*; *Dry run*
 then checks the exported directory (Java, JAR, template, metrics) and shows the
@@ -145,7 +144,13 @@ after you copy it to a cluster. The optional *Slurm cluster* fields (account,
 partition, total CPUs at once, time limits, memory per CPU, environment setup) go
 into `env.sh` and the Slurm scripts; leave them empty to edit those files on the
 cluster instead. *Total CPUs at once* is how many CPUs a generation uses, in node
-jobs of *CPUs per node* CPUs; the field shows the resulting number of nodes. *Environment setup* is prefilled with the Hyak setup of
+jobs of *CPUs per node* CPUs; the field shows the resulting number of nodes.
+*Java heap per simulation (-Xmx)* (`java_xmx` in `run_spec.json`, also used on
+your computer) caps each ARCADE process's heap; blank leaves the JVM default, a
+quarter of the memory `java` sees, which on a Slurm node is often the whole job's
+memory for every simulation at once. Large simulations (e.g. with vasculature) can
+then exhaust the node job's memory together: set a heap below *Memory per CPU*,
+e.g. `3g` with `4G`; validation warns when it is not below. *Environment setup* is prefilled with the Hyak setup of
 [docs/cluster.md](cluster.md): `module load coenv/jdk/17.0.8`,
 `command -v conda >/dev/null || module load conda` (Lmod refuses to load conda
 when it is already active, and `sbatch` passes your shell's environment on) and

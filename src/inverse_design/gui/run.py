@@ -55,7 +55,7 @@ from inverse_design.gui._runner_core import (
     write_status,
 )
 from inverse_design.gui.candidates import FINAL_CANDIDATES_CSV, METHOD_WEIGHT, find_candidates
-from inverse_design.gui.spec import SPEC_FILENAME, RunSpec, load_spec
+from inverse_design.gui.spec import SPEC_FILENAME, RunSpec, java_xmx_warning, load_spec
 
 logger = logging.getLogger("inverse_design.gui.run")
 pd = LazyModule("pandas")  # loaded on first use: --dry-run does not need it
@@ -215,8 +215,11 @@ def format_plan(spec: RunSpec) -> str:
         f"  template      {spec.resolve(spec.template_path)}",
         f"  ARCADE JAR    {spec.resolve(spec.jar_path)}",
         f"  java          {java or 'NOT FOUND'}",
-        f"  java -Xmx     {spec.java_xmx or 'JVM default (unset; override with DED_JAVA_XMX)'}",
+        f"  java heap     {'-Xmx' + spec.java_xmx if spec.java_xmx else 'JVM default (no -Xmx)'}",
     ]
+    heap_warning = java_xmx_warning(spec.java_xmx, spec.cluster.mem_per_cpu)
+    if heap_warning is not None:
+        lines.append(f"  WARNING       {heap_warning}")
     if spec.custom_metrics_file:
         lines.append(f"  custom file   {spec.resolve(spec.custom_metrics_file)}")
     lines += [

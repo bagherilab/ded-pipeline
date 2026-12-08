@@ -54,7 +54,7 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--java-xmx",
         default=None,
-        help="ARCADE -Xmx heap size (e.g. 4096m). Default: $DED_JAVA_XMX or JVM default.",
+        help="ARCADE -Xmx heap size (e.g. 3g). Default: the JVM default heap.",
     )
     args = parser.parse_args(argv)
 

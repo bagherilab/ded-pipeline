@@ -411,7 +411,7 @@ def test_slurm_chain_stops_when_simulations_keep_failing(tmp_path, fake, monkeyp
 
 def test_dry_run_report(tmp_path, fake):
     ok, text = gui_run.dry_run_report(load_spec(make_spec(tmp_path / "run")))
-    assert "java -Xmx" in text
+    assert "java heap     JVM default (no -Xmx)" in text
     assert ok and "CELL_VOLUME_MU" in text and text.endswith("OK: the setup is runnable.")
 
 

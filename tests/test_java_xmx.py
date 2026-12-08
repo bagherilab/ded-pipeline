@@ -16,23 +16,25 @@ from inverse_design.gui.spec import (
     ParameterSpec,
     SimulationSettings,
     java_xmx_problem,
+    java_xmx_warning,
     load_spec,
+    normalize_java_xmx,
     save_spec,
 )
 
 
-def test_normalize_and_resolve_java_xmx(monkeypatch):
-    assert rs.normalize_java_xmx("4096m") == "4096m"
-    assert rs.normalize_java_xmx("-Xmx4g") == "4g"
-    assert rs.normalize_java_xmx("  ") is None
-    assert rs.normalize_java_xmx(None) is None
+def test_normalize_java_xmx():
+    assert normalize_java_xmx("4096m") == "4096m"
+    assert normalize_java_xmx("-Xmx4g") == "4g"
+    assert normalize_java_xmx(" -xmx 3g ") == "3g"
+    assert normalize_java_xmx("  ") is None
+    assert normalize_java_xmx(None) is None
 
-    monkeypatch.delenv(rs.JAVA_XMX_ENV, raising=False)
-    assert rs.resolve_java_xmx(None) is None
-    monkeypatch.setenv(rs.JAVA_XMX_ENV, "2048m")
-    assert rs.resolve_java_xmx(None) == "2048m"
-    assert rs.resolve_java_xmx("4096m") == "4096m"  # explicit wins
-    assert rs.resolve_java_xmx("") is None  # explicit empty wins over env
+
+def test_environment_does_not_set_the_heap(monkeypatch):
+    monkeypatch.setenv("DED_JAVA_XMX", "2048m")
+    cmd = rs.arcade_java_command("a.jar", "in.xml", "out")
+    assert not any(part.startswith("-Xmx") for part in cmd)
 
 
 def test_arcade_java_command_includes_xmx_when_set():
@@ -50,8 +52,24 @@ def test_java_xmx_problem():
     assert java_xmx_problem("") is None
     assert java_xmx_problem(EXAMPLE_JAVA_XMX) is None
     assert java_xmx_problem("-Xmx4g") is None
+    assert java_xmx_problem("3072M") is None
     assert java_xmx_problem("4 G") is not None
     assert java_xmx_problem("big") is not None
+    # A bare number is bytes to the JVM ("Too small maximum heap"), so a unit is required.
+    assert java_xmx_problem("4096") is not None
+    assert java_xmx_problem("4t") is not None
+
+
+def test_java_xmx_warning_against_memory_per_cpu():
+    assert java_xmx_warning(None, "4G") is None
+    assert java_xmx_warning("3g", "4G") is None
+    assert java_xmx_warning("3500m", "4G") is None
+    assert java_xmx_warning("4096m", "4G") is not None  # no room left beyond the heap
+    assert java_xmx_warning("-Xmx5g", "4G") is not None
+    assert java_xmx_warning("4g", "4096") is not None  # Slurm: a bare number is MB
+    assert java_xmx_warning("4g", "8G") is None
+    assert java_xmx_warning("bad", "4G") is None  # reported by java_xmx_problem instead
+    assert java_xmx_warning("4g", "") is None
 
 
 def test_run_spec_defaults_and_round_trips(tmp_path: Path):
@@ -81,6 +99,7 @@ def test_run_spec_defaults_and_round_trips(tmp_path: Path):
         simulation=SimulationSettings(seeds=1, ticks=1440, interval=720, radius=8, margin=2),
         parameters=[ParameterSpec("population:x:A", "A", 1.0, 0.5, 1.5)],
         metrics=[MetricSpec("n_cells", "builtin", 10.0)],
-        java_xmx=EXAMPLE_JAVA_XMX,
+        java_xmx=" -Xmx3g ",
     )
-    assert set_heap.java_xmx == EXAMPLE_JAVA_XMX
+    assert set_heap.java_xmx == "3g"  # stored without the -Xmx prefix
+    assert set_heap.validate() == []

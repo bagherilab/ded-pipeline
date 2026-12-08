@@ -25,8 +25,12 @@ CUSTOM_METRICS_FILENAME = "custom_metrics.py"
 # Default ARCADE JVM heap (``-Xmx``): None omits ``-Xmx`` (JVM default).
 DEFAULT_JAVA_XMX: Optional[str] = None
 # Example size shown in GUI placeholders and validation messages.
-EXAMPLE_JAVA_XMX = "4096m"
-_JAVA_XMX_RE = re.compile(r"^[0-9]+[kKmMgG]?$")
+EXAMPLE_JAVA_XMX = "3g"
+# A heap size needs a unit: a bare number is bytes to the JVM ("-Xmx4096" fails to start).
+_JAVA_XMX_RE = re.compile(r"^([0-9]+)([kKmMgG])$")
+# A Slurm memory size: a bare number is megabytes.
+_SLURM_MEM_RE = re.compile(r"^([0-9]+)([kKmMgGtT]?)$")
+_UNIT_BYTES = {"k": 2**10, "m": 2**20, "g": 2**30, "t": 2**40}
 
 # Distribution fields that a parameter reference may point at.
 DistField = Literal["MU", "SIGMA", "MIN", "MAX"]
@@ -227,8 +231,8 @@ class RunSpec:
     # custom_metrics.py on export (then stored as names relative to the run dir).
     analysis_code: list[str] = field(default_factory=list)
     cluster: ClusterSettings = field(default_factory=ClusterSettings)
-    # Passed to each ARCADE process as ``-Xmx<value>``. Empty / None: omit ``-Xmx``
-    # (JVM default), unless ``DED_JAVA_XMX`` is set in the environment.
+    # Passed to each ARCADE process as ``-Xmx<value>`` (e.g. ``3g``); None omits ``-Xmx``
+    # (JVM default heap).
     java_xmx: Optional[str] = DEFAULT_JAVA_XMX
     model: Literal["arcade"] = "arcade"
     version: int = SPEC_VERSION
@@ -302,27 +306,60 @@ class RunSpec:
             custom_metrics_file=d.get("custom_metrics_file"),
             analysis_code=list(d.get("analysis_code", [])),
             cluster=ClusterSettings(**d.get("cluster", {})),
-            java_xmx=d["java_xmx"] if "java_xmx" in d else DEFAULT_JAVA_XMX,
+            java_xmx=d.get("java_xmx", DEFAULT_JAVA_XMX),
             model=d.get("model", "arcade"),
             version=d.get("version", SPEC_VERSION),
             base_dir=base_dir,
         )
 
 
-def java_xmx_problem(value: Optional[str]) -> Optional[str]:
-    """Why ``java_xmx`` is invalid, or None (blank means omit ``-Xmx``)."""
+def normalize_java_xmx(value: Optional[str]) -> Optional[str]:
+    """Bare heap size for ``-Xmx`` (``-Xmx4g`` and ``4g`` give ``4g``); None when blank."""
     if value is None:
         return None
     text = str(value).strip()
-    if not text:
-        return None
     if text.lower().startswith("-xmx"):
         text = text[4:].strip()
-    if any(ch.isspace() for ch in text) or "#" in text:
-        return f"Java heap (-Xmx) must be one word (e.g. {EXAMPLE_JAVA_XMX}), got {value!r}."
-    if not _JAVA_XMX_RE.fullmatch(text):
-        return f"Java heap (-Xmx) must look like {EXAMPLE_JAVA_XMX} or 4g, got {value!r}."
-    return None
+    return text or None
+
+
+def java_xmx_problem(value: Optional[str]) -> Optional[str]:
+    """Why ``java_xmx`` is invalid, or None (blank means omit ``-Xmx``)."""
+    text = normalize_java_xmx(value)
+    if text is None or _JAVA_XMX_RE.fullmatch(text):
+        return None
+    return (
+        f"Java heap (-Xmx) must be a number with a unit k, m or g (e.g. {EXAMPLE_JAVA_XMX} "
+        f"or 3072m), got {value!r}."
+    )
+
+
+def _size_bytes(text: str, pattern: re.Pattern, bare_unit: str) -> Optional[int]:
+    match = pattern.fullmatch(text.strip())
+    if match is None:
+        return None
+    return int(match.group(1)) * _UNIT_BYTES[(match.group(2) or bare_unit).lower()]
+
+
+def java_xmx_warning(java_xmx: Optional[str], mem_per_cpu: str) -> Optional[str]:
+    """Warn when each simulation's heap would not fit in Slurm's memory per CPU.
+
+    A node job runs one ARCADE process per CPU, and each process needs memory beyond its
+    heap, so a heap of at least ``mem_per_cpu`` can get the node job killed for memory.
+    """
+    text = normalize_java_xmx(java_xmx)
+    if text is None:
+        return None
+    # An invalid heap is java_xmx_problem's to report, an invalid memory the cluster's.
+    heap = _size_bytes(text, _JAVA_XMX_RE, "m")
+    memory = _size_bytes(mem_per_cpu, _SLURM_MEM_RE, "m")
+    if heap is None or memory is None or heap < memory:
+        return None
+    return (
+        f"Java heap -Xmx{text} is not below Slurm's memory per CPU ({mem_per_cpu}); each "
+        "simulation also needs memory beyond its heap, so a node job may be killed for "
+        "using too much memory. Lower the heap or raise Memory per CPU."
+    )
 
 
 def save_spec(spec: RunSpec, path: Path) -> None:

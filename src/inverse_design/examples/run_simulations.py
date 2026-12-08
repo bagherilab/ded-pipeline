@@ -9,13 +9,12 @@ import multiprocessing as mp
 import signal
 from typing import Optional
 
+from inverse_design.gui.spec import normalize_java_xmx
+
 
 # Set in a pool worker once it got SIGTERM: the simulations already queued to it then
 # end at once instead of starting ARCADE.
 _TERMINATED = False
-
-# Env override when callers do not pass ``java_xmx`` (same idea as DED_LOG_DIR).
-JAVA_XMX_ENV = "DED_JAVA_XMX"
 
 
 def _exit_on_sigterm(signum, frame):  # noqa: ARG001 - signal handler signature
@@ -29,28 +28,6 @@ def _init_worker() -> None:
     signal.signal(signal.SIGTERM, _exit_on_sigterm)
 
 
-def normalize_java_xmx(value: Optional[str]) -> Optional[str]:
-    """Return a bare heap size for ``-Xmx`` (e.g. ``4096m``), or None to omit it.
-
-    Accepts ``4096m``, ``4g``, or ``-Xmx4096m``. Empty / whitespace means omit.
-    """
-    if value is None:
-        return None
-    text = str(value).strip()
-    if not text:
-        return None
-    if text.lower().startswith("-xmx"):
-        text = text[4:].strip()
-    return text or None
-
-
-def resolve_java_xmx(java_xmx: Optional[str] = None) -> Optional[str]:
-    """Heap size from ``java_xmx``, else ``$DED_JAVA_XMX``, else None (JVM default)."""
-    if java_xmx is not None:
-        return normalize_java_xmx(java_xmx)
-    return normalize_java_xmx(os.environ.get(JAVA_XMX_ENV))
-
-
 def arcade_java_command(
     jar_path: Path | str,
     input_file: Path | str,
@@ -60,7 +37,7 @@ def arcade_java_command(
 ) -> list[str]:
     """Build the headless ARCADE ``patch`` command used by this pipeline."""
     cmd = ["java"]
-    heap = resolve_java_xmx(java_xmx)
+    heap = normalize_java_xmx(java_xmx)
     if heap is not None:
         cmd.append(f"-Xmx{heap}")
     cmd += [
@@ -87,8 +64,7 @@ def run_single_simulation(
         input_file: Path to input XML file
         output_base_dir: Base directory for outputs
         jar_path: Path to arcade_v3.jar
-        java_xmx: Optional heap size (e.g. ``4096m``). ``None`` falls back to
-            ``$DED_JAVA_XMX``; empty / unset omits ``-Xmx``.
+        java_xmx: Optional heap size (e.g. ``3g``); None or blank omits ``-Xmx``.
 
     Returns:
         bool: True if simulation completed successfully
@@ -137,8 +113,8 @@ def run_simulations(
         jar_path: Path to arcade_v3.jar
         max_workers: Maximum number of parallel simulations
         running_index: List of indices of the simulations to run
-        java_xmx: Optional ``-Xmx`` heap size (e.g. ``4096m``). When omitted,
-            ``$DED_JAVA_XMX`` is used if set.
+        java_xmx: Optional ``-Xmx`` heap size (e.g. ``3g``); None or blank uses the
+            JVM default heap.
     """
     logging.basicConfig(
         level=logging.INFO,
@@ -176,7 +152,7 @@ def run_simulations(
 
     logging.info(f"Found {len(input_files)} input files with index in {input_dir.name}")
     logging.info(f"Running simulations with {max_workers} parallel workers")
-    heap = resolve_java_xmx(java_xmx)
+    heap = normalize_java_xmx(java_xmx)
     if heap is not None:
         logging.info(f"ARCADE Java heap: -Xmx{heap}")
     else:

@@ -165,6 +165,10 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch
     assert problems == []
     assert spec.cluster.account == "cheme" and spec.cluster.partition == ""
     assert spec.java_xmx == "2048m"
+    window.java_xmx_edit.setText("4g")  # not below the 4G memory per CPU: warn, not block
+    _, problems, warnings = window.collect_spec()
+    assert problems == [] and any("-Xmx4g" in w for w in warnings)
+    window.java_xmx_edit.setText("2048m")
     assert [m.name for m in spec.metrics] == ["n_cells", "doub_time_std"]
     assert spec.parameters[2].min == pytest.approx(0.001)
 
@@ -183,7 +187,7 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch
     assert isinstance(ok, bool) and len(reports) == 1
     assert window.last_dry_run[0] is ok
     assert "ARCADE calibration plan" in window.last_dry_run[1]
-    assert "java -Xmx" in window.last_dry_run[1] and "2048m" in window.last_dry_run[1]
+    assert "java heap     -Xmx2048m" in window.last_dry_run[1]
 
     other = gui_app.ArcadeSetupWindow()
     assert other.load_run_spec(spec_path)
