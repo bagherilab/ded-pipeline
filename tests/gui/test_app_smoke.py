@@ -312,25 +312,6 @@ def test_file_dialogs_start_at_the_repository_root(qapp, dialogs, monkeypatch, t
     window.close()
 
 
-def test_wsl_dialogs_have_a_path_field_instead_of_the_look_in_popup(qapp, tmp_path):
-    (tmp_path / "sub").mkdir()
-    dialog = gui_app.QFileDialog(None, "pick", str(tmp_path))
-    dialog.setOption(gui_app.QFileDialog.Option.DontUseNativeDialog, True)
-    gui_app._use_path_bar(dialog)
-    dialog.show()
-    bar = dialog.findChild(gui_app.QLineEdit, "lookInPath")
-    assert bar is not None and bar.isVisible()
-    assert not dialog.findChild(gui_app.QComboBox, "lookInCombo").isVisible()
-    assert bar.text() == str(tmp_path)
-    bar.setText(str(tmp_path / "sub"))
-    bar.returnPressed.emit()
-    assert dialog.directory().absolutePath() == str(tmp_path / "sub")
-    bar.setText(str(tmp_path / "missing"))
-    bar.returnPressed.emit()  # not a folder: back to the current one
-    assert bar.text() == str(tmp_path / "sub")
-    dialog.close()
-
-
 def test_run_dir_browse_suggests_a_new_folder(qapp, dialogs, fake_backend, tmp_path):
     window = gui_app.ArcadeSetupWindow()
     assert window.load_template(SAMPLE)

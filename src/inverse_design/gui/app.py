@@ -8,8 +8,6 @@ GUI does not run the calibration: it exports a run directory that is run with
 from __future__ import annotations
 
 import math
-import os
-import platform
 import re
 import sys
 from datetime import date
@@ -137,41 +135,6 @@ def _readonly_item(text: str) -> QTableWidgetItem:
 def _toggle_check(item: QTableWidgetItem) -> None:
     checked = item.checkState() == Qt.CheckState.Checked
     item.setCheckState(Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked)
-
-
-def _on_wsl() -> bool:
-    """Running under Windows Subsystem for Linux (WSLg draws the windows)."""
-    return "WSL_DISTRO_NAME" in os.environ or "microsoft" in platform.uname().release.lower()
-
-
-def _use_path_bar(dialog: QFileDialog) -> None:
-    """Replace the dialog's 'Look in' list with a path field.
-
-    Under WSLg the list's popup stays drawn after a pick until the next click (closing
-    and redrawing it does not help), so on WSL the dialog has no popup: type or paste a
-    folder and press Enter, or use the shortcuts on the left and the arrow buttons.
-    """
-    combo = dialog.findChild(QComboBox, "lookInCombo")
-    if combo is None:  # a native dialog
-        return
-    bar = QLineEdit(dialog.directory().absolutePath())
-    bar.setObjectName("lookInPath")
-    bar.setToolTip("Type or paste a folder and press Enter")
-
-    def go() -> None:
-        path = Path(bar.text().strip()).expanduser()
-        if path.is_dir():
-            dialog.setDirectory(str(path))
-        else:
-            bar.setText(dialog.directory().absolutePath())
-
-    bar.returnPressed.connect(go)
-    dialog.directoryEntered.connect(bar.setText)
-    parent_layout = combo.parentWidget().layout()
-    if parent_layout is None or parent_layout.replaceWidget(combo, bar) is None:
-        bar.deleteLater()
-        return
-    combo.hide()
 
 
 def _check_item(checked: bool) -> QTableWidgetItem:
@@ -930,8 +893,8 @@ class ArcadeSetupWindow(QMainWindow):
     ) -> list[str]:
         """Run a file dialog at the repository root, with the folder shortcuts beside it.
 
-        One click on a shortcut changes folder. On WSL a path field replaces the 'Look
-        in' list, whose popup stays on screen there (``_use_path_bar``).
+        One click on a shortcut changes folder, without the 'Look in' list (whose popup
+        is slow to close under WSLg).
         """
         dialog = QFileDialog(self, caption, self._dialog_dir(), name_filter)
         dialog.setFileMode(mode)
@@ -941,9 +904,6 @@ class ArcadeSetupWindow(QMainWindow):
             dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
             dialog.selectFile(save_name)
         dialog.setSidebarUrls([QUrl.fromLocalFile(str(p)) for p in self._sidebar_dirs()])
-        if _on_wsl():
-            dialog.setOption(QFileDialog.Option.DontUseNativeDialog, True)  # builds its widgets
-            _use_path_bar(dialog)
         splitter = dialog.findChild(QSplitter, "splitter")
         if splitter is not None:  # Qt's own dialog: room for the shortcut names and dates
             dialog.resize(max(dialog.width(), 780), max(dialog.height(), 460))
