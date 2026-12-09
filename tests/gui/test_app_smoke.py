@@ -123,9 +123,9 @@ def test_pages_switch(qapp, dialogs):
     window = gui_app.ArcadeSetupWindow()
     window.show()
     assert "ARCADE" in gui_app.STAGE_NAMES[0] and "DED" in gui_app.STAGE_NAMES[2]
-    titles = {box.title() for box in window.findChildren(gui_app.QGroupBox)}
-    assert any(t.startswith("DED hyperparameters") for t in titles)
-    assert any(t.startswith("ARCADE simulation settings") for t in titles)
+    sections = {s.title(): s for s in window.findChildren(gui_app.CollapsibleSection)}
+    assert {"DED settings", "ARCADE simulation settings", "Resources"} <= set(sections)
+    assert not any(s.is_expanded() for s in sections.values())  # optional: folded
     for index in (1, 2, 1, 0):
         window.go_to(index)
         qapp.processEvents()
@@ -146,7 +146,7 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch
     assert [window.param_table.isRowHidden(r) for r in range(3)] == [True, True, False]
     window.filter_edit.setText("")
     window._set_visible_checks(True)
-    window.param_table.item(2, 4).setText("0.001")
+    window.param_table.item(2, window.MIN_COL).setText("0.001")
 
     jar = tmp_path / "arcade.jar"
     jar.write_text("")
@@ -203,6 +203,8 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch
     window.account_edit.setText("two words")
     assert any("one word" in p for p in window.collect_spec()[1])
     window.account_edit.setText("")
+    assert any("Slurm account" in p for p in window.collect_spec()[1])
+    window.account_edit.setText("cheme")
     window.jar_edit.setText(str(tmp_path / "missing.jar"))
     assert any("cannot be copied" in p for p in window.collect_spec()[1])
     window.copy_jar_check.setChecked(False)
@@ -281,33 +283,156 @@ def test_file_dialogs_start_at_the_repository_root(qapp, dialogs, monkeypatch, t
     root = Path(gui_app.__file__).resolve().parents[3]
     assert gui_app._repo_root() == root
     starts: list = []
+    sidebars: list = []
     picked = tmp_path / "picked"
     picked.mkdir()
+    (picked / "x.jar").write_text("")
+    answers = [str(picked / "x.jar"), None, None, None]
 
-    def fake_file(_parent, _caption, directory, _filter):
-        starts.append(directory)
-        return str(picked / "x.jar"), ""
+    def fake_exec(dialog):
+        starts.append(dialog.directory().absolutePath())
+        sidebars.append([url.toLocalFile() for url in dialog.sidebarUrls()])
+        answer = answers.pop(0)
+        if answer is None:
+            return gui_app.QDialog.DialogCode.Rejected
+        monkeypatch.setattr(dialog, "selectedFiles", lambda: [answer])
+        return gui_app.QDialog.DialogCode.Accepted
 
-    def fake_dir(_parent, _caption, directory):
-        starts.append(directory)
-        return ""
-
-    monkeypatch.setattr(gui_app.QFileDialog, "getOpenFileName", fake_file)
-    monkeypatch.setattr(gui_app.QFileDialog, "getExistingDirectory", fake_dir)
+    monkeypatch.setattr(gui_app.QFileDialog, "exec", fake_exec)
     window = gui_app.ArcadeSetupWindow()
     window.choose_jar()  # a file in another folder: the next dialogs still open at root
+    assert window.jar_edit.text() == str(picked / "x.jar")
     window.choose_run_dir()
     window.add_code_folder()
     window.choose_jar()
     assert starts == [str(root)] * 4
+    # ... but the folder just used is one click away, beside the repository and home.
+    assert sidebars[0][:2] == [str(root), str(Path.home())]
+    assert str(picked) in sidebars[1]
     window.close()
+
+
+def test_wsl_dialogs_have_a_path_field_instead_of_the_look_in_popup(qapp, tmp_path):
+    (tmp_path / "sub").mkdir()
+    dialog = gui_app.QFileDialog(None, "pick", str(tmp_path))
+    dialog.setOption(gui_app.QFileDialog.Option.DontUseNativeDialog, True)
+    gui_app._use_path_bar(dialog)
+    dialog.show()
+    bar = dialog.findChild(gui_app.QLineEdit, "lookInPath")
+    assert bar is not None and bar.isVisible()
+    assert not dialog.findChild(gui_app.QComboBox, "lookInCombo").isVisible()
+    assert bar.text() == str(tmp_path)
+    bar.setText(str(tmp_path / "sub"))
+    bar.returnPressed.emit()
+    assert dialog.directory().absolutePath() == str(tmp_path / "sub")
+    bar.setText(str(tmp_path / "missing"))
+    bar.returnPressed.emit()  # not a folder: back to the current one
+    assert bar.text() == str(tmp_path / "sub")
+    dialog.close()
+
+
+def test_run_dir_browse_suggests_a_new_folder(qapp, dialogs, fake_backend, tmp_path):
+    window = gui_app.ArcadeSetupWindow()
+    assert window.load_template(SAMPLE)
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    assert window.suggest_run_dir(empty) == empty  # an empty folder is used as is
+    (tmp_path / "old_run").mkdir()
+    (tmp_path / "old_run" / "run_spec.json").write_text("{}")
+    assert window.suggest_run_dir(tmp_path / "old_run") == tmp_path / "old_run"  # re-export
+    first = window.suggest_run_dir(tmp_path)  # a busy folder: a new run folder in it
+    assert first.parent == tmp_path and first.name.startswith(SAMPLE.stem + "_")
+    first.mkdir()
+    assert window.suggest_run_dir(tmp_path).name == first.name + "_2"
+    window.close()
+
+
+def test_only_ticked_rows_can_be_edited(qapp, dialogs, fake_backend):
+    from PySide6.QtCore import Qt
+
+    window = gui_app.ArcadeSetupWindow()
+    assert window.load_template(SAMPLE)
+    table = window.param_table
+    min_item = table.item(0, window.MIN_COL)
+    assert not min_item.flags() & Qt.ItemFlag.ItemIsEditable  # unticked: locked
+    window._on_param_cell_clicked(0, 1)  # a click outside the tick column does nothing
+    assert not window._is_checked(0)
+    window._on_param_cell_clicked(0, 0)  # anywhere in the tick cell toggles it
+    assert window._is_checked(0) and min_item.flags() & Qt.ItemFlag.ItemIsEditable
+    window._on_param_cell_clicked(0, 0)
+    assert not window._is_checked(0) and not min_item.flags() & Qt.ItemFlag.ItemIsEditable
+
+    metrics = window.builtin_table
+    row = metrics.names.index("n_cells")
+    assert not metrics.item(row, 3).flags() & Qt.ItemFlag.ItemIsEditable
+    metrics._on_cell_clicked(row, 2)
+    assert metrics.item(row, 3).flags() & Qt.ItemFlag.ItemIsEditable
+    assert metrics.state()["n_cells"][0] is True
+    window.close()
+
+
+def test_sorting_the_parameter_table_keeps_each_row_its_parameter(qapp, dialogs, fake_backend):
+    window = gui_app.ArcadeSetupWindow()
+    assert window.load_template(SAMPLE)
+    table = window.param_table
+    labels = [table.item(row, 1).text() for row in range(table.rowCount())]
+    assert labels == sorted(labels, key=str.lower)
+    first = window.detected[0]
+    table.item(0, window.MIN_COL).setText("0.25")
+    window._on_param_cell_clicked(0, 0)
+
+    window._sort_params(2)  # by template value: numbers, not text
+    values = [float(table.item(row, 2).text()) for row in range(table.rowCount())]
+    assert values == sorted(values)
+    window._sort_params(0)  # ticked rows first
+    assert window._is_checked(0) and table.item(0, 1).text() == first.label
+    params, problems = window.selected_parameters()
+    assert problems == [] and [(p.key, p.min) for p in params] == [(first.ref.key, 0.25)]
+    window.filter_edit.setText(first.label)
+    assert [r for r in range(table.rowCount()) if not table.isRowHidden(r)] == [0]
+    window.close()
+
+
+def test_run_on_this_computer(qapp, dialogs, fake_backend, tmp_path):
+    window = gui_app.ArcadeSetupWindow()
+    assert window.load_template(SAMPLE)
+    window._set_visible_checks(True)
+    jar = tmp_path / "arcade.jar"
+    jar.write_text("")
+    window.jar_edit.setText(str(jar))
+    window.builtin_table.apply([MetricSpec("n_cells", "builtin", 120.0)])
+    window.run_dir_edit.setText(str(tmp_path / "run"))
+    window.java_xmx_edit.setText("4g")  # would not fit Slurm's 4G per CPU
+    window.show()
+    window.go_to(2)
+    assert window.cluster_box.isVisible()
+    problems = window.collect_spec()[1]
+    assert any("Slurm account" in p for p in problems)
+    assert any("-Xmx4g" in p for p in problems)
+    window.refresh_validation()
+    assert window.resources_section.is_expanded()  # the heap problem unfolds its section
+
+    window.set_runs_on_slurm(False)
+    assert not window.cluster_box.isVisible() and not window.mem_edit.isVisible()
+    assert window.java_xmx_edit.isVisible()  # the heap still applies on this computer
+    spec, problems, warnings = window.collect_spec()
+    assert problems == [] and spec.cluster.use_slurm is False
+    assert not any("Environment setup" in w for w in warnings)
+    spec_path = window.export_run_dir()
+    assert spec_path is not None
+
+    other = gui_app.ArcadeSetupWindow()
+    assert other.load_run_spec(spec_path)
+    assert not other.runs_on_slurm()
+    window.close()
+    other.close()
 
 
 def test_env_setup_is_prefilled_and_follows_account(qapp, dialogs):
     window = gui_app.ArcadeSetupWindow()
     text = window.env_edit.toPlainText()
     assert text == (
-        "module load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
+        "module load openjdk/23.0.1\ncommand -v conda >/dev/null || module load conda\n"
         "conda activate /gscratch/<group>/<user>/ded_env"
     )
     assert gui_app.env_setup_warnings(text)  # placeholders until both fields are set

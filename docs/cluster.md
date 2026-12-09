@@ -56,7 +56,7 @@ mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user>
 git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
 # wait for the compute node's prompt, then paste the rest
-module load conda coenv/jdk/17.0.8
+module load conda openjdk/23.0.1
 conda create -y -p $PWD/ded_env python=3.11
 conda activate $PWD/ded_env
 python -m pip install -e ./ded-pipeline
@@ -79,12 +79,13 @@ file, jobs use `ded_env` directly, only slower.
 On Hyak, use the `conda` module for Python: the `coenv/python` modules lack
 `_ctypes`, so scipy fails to import in a venv built from them.
 
-**2. Fill the Slurm fields before you export (optional).** On Screen 3, for
-Hyak:
+**2. Fill the Slurm fields before you export.** On Screen 3, keep *Run on: Slurm
+cluster* and, for Hyak, fill *Slurm cluster* (and unfold *Resources* to change
+its defaults):
 
 | Field | Example |
 |---|---|
-| CPUs per node (DED box) | `32`: the CPUs one node job uses (Hyak's `compute` nodes have 40 cores; 32 is known to work) |
+| CPUs per node (Resources) | `32`: the CPUs one node job uses (Hyak's `compute` nodes have 40 cores; 32 is known to work) |
 | Account | `<group>` |
 | Cluster folder | `<user>`: your folder under `/gscratch/<group>/` (where `ded_env` is; not used for `cheme`) |
 | Partition | `compute` |
@@ -92,7 +93,7 @@ Hyak:
 | Time limit, one node job | `08:00:00`: one node's share of a generation, and each step between generations |
 | Time limit, one-node run | `1-00:00:00`: the whole calibration with `slurm_one_node.sh` |
 | Memory per CPU | `4G` |
-| Environment setup | `module load coenv/jdk/17.0.8`<br>`command -v conda >/dev/null \|\| module load conda`<br>`conda activate /gscratch/<group>/<user>/ded_env` (prefilled from Account and Cluster folder; for Account `cheme`, the shared `/gscratch/cheme/chiu/ded_env`) |
+| Environment setup | `module load openjdk/23.0.1`<br>`command -v conda >/dev/null \|\| module load conda`<br>`conda activate /gscratch/<group>/<user>/ded_env` (prefilled from Account and Cluster folder; for Account `cheme`, the shared `/gscratch/cheme/chiu/ded_env`) |
 
 Environment setup is prefilled for the Hyak layout of step 1; check that the path
 is where you created `ded_env`. The GUI warns while it is empty or still holds

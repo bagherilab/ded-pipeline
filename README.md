@@ -258,7 +258,7 @@ mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user>
 git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
 # now on the compute node:
-module load conda coenv/jdk/17.0.8
+module load conda openjdk/23.0.1
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
 python -m pip install -e ./ded-pipeline
 python -c "import inverse_design" && echo "installed"   # must print: installed
@@ -275,7 +275,7 @@ $ rsync -av my_calibration/ <user>@klone.hyak.uw.edu:/gscratch/<group>/<user>/ru
 $ ssh <user>@klone.hyak.uw.edu
 $ cd /gscratch/<group>/<user>/runs/my_calibration
 $ source env.sh && bash run.sh --dry-run
-  java          /mmfs1/sw/contrib/coenv-src/jdk/17.0.8/bin/java (Java 17)
+  java          /sw/openjdk/23.0.1/bin/java (Java 23)
   128 particles x 5 generations = 640 particles, 1920 ARCADE replicates
 OK: the setup is runnable.
 $ sbatch slurm_run.sh
@@ -344,7 +344,7 @@ Hyak:
 mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user> && git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
 # on the compute node (wait for its prompt):
-module load conda coenv/jdk/17.0.8
+module load conda openjdk/23.0.1
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
 python -m pip install -e ./ded-pipeline && python -c "import inverse_design"
 python -m inverse_design.gui.pack_env && exit   # one file; jobs unpack it to local disk

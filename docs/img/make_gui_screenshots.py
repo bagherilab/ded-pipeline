@@ -35,7 +35,7 @@ TARGETS = [
 ]
 # Illustrative Slurm account and login name (Hyak layout /gscratch/<group>/<user>/ded_env).
 ENV_SETUP = (
-    "module load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
+    "module load openjdk/23.0.1\ncommand -v conda >/dev/null || module load conda\n"
     "conda activate /gscratch/mylab/netid/ded_env"
 )
 
@@ -49,7 +49,7 @@ def main(out_dir: Path) -> None:
     qapp = QApplication.instance() or QApplication([])
     gui_app.use_light_theme(qapp)
     w = gui_app.ArcadeSetupWindow()
-    w.resize(1280, 880)
+    w.resize(*w.DEFAULT_WINDOW_SIZE)
     w.show()
     try:
         shutil.copyfile(SAMPLE, demo / "template.xml")
