@@ -16,7 +16,8 @@ from inverse_design.gui.spec import (
     ParameterSpec,
     SimulationSettings,
     java_xmx_problem,
-    java_xmx_warning,
+    ClusterSettings,
+    java_xmx_memory_problem,
     load_spec,
     normalize_java_xmx,
     save_spec,
@@ -60,16 +61,34 @@ def test_java_xmx_problem():
     assert java_xmx_problem("4t") is not None
 
 
-def test_java_xmx_warning_against_memory_per_cpu():
-    assert java_xmx_warning(None, "4G") is None
-    assert java_xmx_warning("3g", "4G") is None
-    assert java_xmx_warning("3500m", "4G") is None
-    assert java_xmx_warning("4096m", "4G") is not None  # no room left beyond the heap
-    assert java_xmx_warning("-Xmx5g", "4G") is not None
-    assert java_xmx_warning("4g", "4096") is not None  # Slurm: a bare number is MB
-    assert java_xmx_warning("4g", "8G") is None
-    assert java_xmx_warning("bad", "4G") is None  # reported by java_xmx_problem instead
-    assert java_xmx_warning("4g", "") is None
+def test_java_xmx_memory_problem_against_memory_per_cpu():
+    assert java_xmx_memory_problem(None, "4G") is None
+    assert java_xmx_memory_problem("3g", "4G") is None
+    assert java_xmx_memory_problem("3500m", "4G") is None
+    assert java_xmx_memory_problem("4096m", "4G") is not None  # no room left beyond the heap
+    assert java_xmx_memory_problem("-Xmx5g", "4G") is not None
+    assert java_xmx_memory_problem("4g", "4096") is not None  # Slurm: a bare number is MB
+    assert java_xmx_memory_problem("4g", "8G") is None
+    assert java_xmx_memory_problem("bad", "4G") is None  # reported by java_xmx_problem instead
+    assert java_xmx_memory_problem("4g", "") is None  # memory left to fill in on the cluster
+
+
+def _spec(java_xmx, mem_per_cpu):
+    return build_spec(
+        template_path="t.xml",
+        jar_path="a.jar",
+        simulation=SimulationSettings(seeds=1, ticks=1440, interval=720, radius=8, margin=2),
+        parameters=[ParameterSpec("population:x:A", "A", 1.0, 0.5, 1.5)],
+        metrics=[MetricSpec("n_cells", "builtin", 10.0)],
+        cluster=ClusterSettings(mem_per_cpu=mem_per_cpu),
+        java_xmx=java_xmx,
+    )
+
+
+def test_heap_not_below_memory_per_cpu_is_invalid():
+    assert not any("-Xmx" in p for p in _spec("3g", "4G").validate())
+    assert any("-Xmx4g" in p and "4G" in p for p in _spec("4g", "4G").validate())
+    assert any("-Xmx4096G" in p for p in _spec("4096G", "4G").validate())
 
 
 def test_run_spec_defaults_and_round_trips(tmp_path: Path):

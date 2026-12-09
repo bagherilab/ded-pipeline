@@ -415,6 +415,13 @@ def test_dry_run_report(tmp_path, fake):
     assert ok and "CELL_VOLUME_MU" in text and text.endswith("OK: the setup is runnable.")
 
 
+def test_dry_run_report_shows_the_heap_once_prefixed(tmp_path, fake):
+    spec = load_spec(make_spec(tmp_path / "run"))
+    spec.java_xmx = "-Xmx3g"
+    _, text = gui_run.dry_run_report(spec)
+    assert "java heap     -Xmx3g\n" in text
+
+
 def test_resume_skips_finished_work_and_is_reproducible(tmp_path, fake):
     spec_path = make_spec(tmp_path / "run")
     first = pd.read_csv(gui_run.run(load_spec(spec_path)))

@@ -283,6 +283,9 @@ class RunSpec:
         xmx_problem = java_xmx_problem(self.java_xmx)
         if xmx_problem is not None:
             problems.append(xmx_problem)
+        memory_problem = java_xmx_memory_problem(self.java_xmx, self.cluster.mem_per_cpu)
+        if memory_problem is not None:
+            problems.append(memory_problem)
         return problems
 
     def to_dict(self) -> dict:
@@ -341,11 +344,13 @@ def _size_bytes(text: str, pattern: re.Pattern, bare_unit: str) -> Optional[int]
     return int(match.group(1)) * _UNIT_BYTES[(match.group(2) or bare_unit).lower()]
 
 
-def java_xmx_warning(java_xmx: Optional[str], mem_per_cpu: str) -> Optional[str]:
-    """Warn when each simulation's heap would not fit in Slurm's memory per CPU.
+def java_xmx_memory_problem(java_xmx: Optional[str], mem_per_cpu: str) -> Optional[str]:
+    """Why each simulation's heap does not fit in Slurm's memory per CPU, or None.
 
     A node job runs one ARCADE process per CPU, and each process needs memory beyond its
-    heap, so a heap of at least ``mem_per_cpu`` can get the node job killed for memory.
+    heap, so a heap of at least ``mem_per_cpu`` gets the node job killed for memory. Java
+    starts with any heap and fails only once a simulation uses it, hours into a run, so
+    this is an error, not a warning.
     """
     text = normalize_java_xmx(java_xmx)
     if text is None:
@@ -356,8 +361,8 @@ def java_xmx_warning(java_xmx: Optional[str], mem_per_cpu: str) -> Optional[str]
     if heap is None or memory is None or heap < memory:
         return None
     return (
-        f"Java heap -Xmx{text} is not below Slurm's memory per CPU ({mem_per_cpu}); each "
-        "simulation also needs memory beyond its heap, so a node job may be killed for "
+        f"Java heap -Xmx{text} must be below Slurm's memory per CPU ({mem_per_cpu}): each "
+        "simulation also needs memory beyond its heap, so Slurm would kill node jobs for "
         "using too much memory. Lower the heap or raise Memory per CPU."
     )
 

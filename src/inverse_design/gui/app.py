@@ -63,7 +63,6 @@ from inverse_design.gui.spec import (
     RunPaths,
     RunSpec,
     SimulationSettings,
-    java_xmx_warning,
 )
 
 TICKS_PER_DAY = 1440  # 1 ARCADE tick = 1 minute
@@ -1523,9 +1522,6 @@ class ArcadeSetupWindow(QMainWindow):
         problems += order_problems
         warnings += order_warnings + constraints.simulation_warnings(spec.simulation)
         warnings += env_setup_warnings(spec.cluster.env_setup)
-        heap_warning = java_xmx_warning(spec.java_xmx, spec.cluster.mem_per_cpu)
-        if heap_warning is not None:
-            warnings.append(heap_warning)
         return spec, problems, warnings
 
     def refresh_validation(self, *_args) -> None:

@@ -150,7 +150,7 @@ your computer) caps each ARCADE process's heap; blank leaves the JVM default, a
 quarter of the memory `java` sees, which on a Slurm node is often the whole job's
 memory for every simulation at once. Large simulations (e.g. with vasculature) can
 then exhaust the node job's memory together: set a heap below *Memory per CPU*,
-e.g. `3g` with `4G`; validation warns when it is not below. *Environment setup* is prefilled with the Hyak setup of
+e.g. `3g` with `4G`; export refuses a heap that is not below it. *Environment setup* is prefilled with the Hyak setup of
 [docs/cluster.md](cluster.md): `module load coenv/jdk/17.0.8`,
 `command -v conda >/dev/null || module load conda` (Lmod refuses to load conda
 when it is already active, and `sbatch` passes your shell's environment on) and
