@@ -203,27 +203,31 @@ poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_
 (`src/inverse_design/sample_inputs/sample_combined_v3.xml`) and the ARCADE JAR
 (`src/inverse_design/models/arcade-logging-necrotic.jar`, from
 [Installation](#arcade-jar)),
-set 3 seeds per particle, tick the parameters to perturb and set their uniform
-prior ranges (the list is alphabetical; the filter `_MU` shows the 14 mean
-parameters, of which the example ticks `CELL_VOLUME_MU`, `MIGRATORY_THRESHOLD_MU`
-and `SYNTHESIS_DURATION_MU`); the rest keep their
-template values.
+set 3 seeds per particle (unfold *ARCADE simulation settings*), tick the
+parameters to perturb and set their uniform prior ranges in the white *Min*/*Max*
+cells (the list is alphabetical, a click on a column title sorts it; the filter
+`_MU` shows the 14 mean parameters, of which the example ticks `CELL_VOLUME_MU`,
+`MIGRATORY_THRESHOLD_MU` and `SYNTHESIS_DURATION_MU`); the rest keep their
+template values. Fields marked `*` are required; folded *(optional)* sections
+show their defaults in one line.
 
 ![Screen 1: ARCADE template and parameters](docs/img/gui_screen1.png)
 
 **Screen 2: target metrics.** Tick built-in metrics (doubling time, colony
-growth, symmetry, ...) or write your own in `custom_metrics.py`, and enter a
-target for each. A custom metric can call analysis code you already have: it gets
+growth, symmetry, ...) under *Fit*, or write your own in `custom_metrics.py`
+(*Custom metrics*), and enter a target for each in the cell that turns white. A custom metric can call analysis code you already have: it gets
 the raw ARCADE file paths, and the modules you add under *Analysis code* are copied
 into the run directory ([docs/gui.md](docs/gui.md#screen-2--target-metrics)).
 
 ![Screen 2: target metrics](docs/img/gui_screen2.png)
 
-**Screen 3: DED settings and export.** Set particles, generations and *CPUs per
-node* (32 on Hyak). For the cluster, fill in *Account* (your Slurm account
-`<group>`; on Hyak, `hyakalloc` lists it and its free CPUs), *Cluster folder*
-(your folder `<user>` under `/gscratch/<group>/`, often your NetID) and *Total
-CPUs at once* (how many CPUs a generation uses; 128 = 4 nodes of 32).
+**Screen 3: DED settings and export.** Choose the run directory and *Run on:
+Slurm cluster* (*This computer* hides the Slurm fields). Fill in *Account* (your
+Slurm account `<group>`; on Hyak, `hyakalloc` lists it and its free CPUs) and
+*Cluster folder* (your folder `<user>` under `/gscratch/<group>/`, often your
+NetID). Unfold *Resources* for *CPUs per node* (32 on Hyak) and *Total CPUs at
+once* (how many CPUs a generation uses; 128 = 4 nodes of 32), and *DED settings*
+for particles and generations.
 *Environment setup* then reads `conda activate /gscratch/<group>/<user>/ded_env`,
 the environment you create in step 5; with *Account* `cheme` it reads the lab's
 shared environment, `conda activate /gscratch/cheme/chiu/ded_env`, instead. Then
