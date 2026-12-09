@@ -52,6 +52,8 @@ from PySide6.QtWidgets import (
 from inverse_design.gui import constraints, export, metrics_plugin, xml_template
 from inverse_design.gui.spec import (
     ClusterSettings,
+    DEFAULT_JAVA_XMX,
+    EXAMPLE_JAVA_XMX,
     SPEC_FILENAME,
     DetectedParam,
     Hyperparameters,
@@ -113,6 +115,13 @@ TOTAL_CPUS_NOTE = (
     "How many CPUs one generation uses at once, in node jobs of 'CPUs per node' CPUs "
     "(left). More CPUs finish a generation sooner but wait longer in the queue; on Hyak, "
     "hyakalloc shows your account's free CPUs."
+)
+JAVA_XMX_NOTE = (
+    "Largest heap of each ARCADE simulation, passed to java as -Xmx (here and on Slurm). "
+    "Blank leaves the JVM default, a quarter of the memory java sees; on a Slurm node that "
+    "is often the whole job's memory, for every simulation at once, so large simulations "
+    "(e.g. with vasculature) can exhaust it together. Set a heap below Memory per CPU, "
+    f"e.g. {EXAMPLE_JAVA_XMX} with 4G."
 )
 ENV_PLACEHOLDER = (
     "e.g. (Hyak)\nmodule load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
@@ -1342,6 +1351,9 @@ class ArcadeSetupWindow(QMainWindow):
         self.job_time_edit = QLineEdit(defaults.job_time)
         self.task_time_edit = QLineEdit(defaults.task_time)
         self.mem_edit = QLineEdit(defaults.mem_per_cpu)
+        self.java_xmx_edit = QLineEdit(DEFAULT_JAVA_XMX or "")
+        self.java_xmx_edit.setPlaceholderText(f"e.g. {EXAMPLE_JAVA_XMX} (blank = JVM default)")
+        self.java_xmx_edit.setToolTip(JAVA_XMX_NOTE)
         # Prefilled with the README's Hyak setup; follows the Account field until edited.
         self._auto_env = default_env_setup(defaults.account, defaults.user)
         self.env_edit = QPlainTextEdit(defaults.env_setup or self._auto_env)
@@ -1360,6 +1372,7 @@ class ArcadeSetupWindow(QMainWindow):
             ("Time limit, one node job", self.task_time_edit),
             ("Time limit, one-node run (slurm_one_node.sh)", self.job_time_edit),
             ("Memory per CPU", self.mem_edit),
+            ("Java heap per simulation (-Xmx)", self.java_xmx_edit),
             ("Environment setup (env.sh)", self.env_edit),
         ):
             form.addRow(label, widget)
@@ -1498,6 +1511,7 @@ class ArcadeSetupWindow(QMainWindow):
             custom_metrics_file=self.custom_file,
             cluster=self.cluster_settings(),
             analysis_code=self.analysis_code,
+            java_xmx=self.java_xmx_edit.text().strip() or None,
         )
         for problem in spec.validate():
             if problem not in problems:
@@ -1625,6 +1639,7 @@ class ArcadeSetupWindow(QMainWindow):
         self._refresh_metric_count()
         self.set_hyperparameters(spec.hyperparameters)
         self.set_cluster_settings(spec.cluster)
+        self.java_xmx_edit.setText(spec.java_xmx or "")
         self.input_dir_edit.setText(spec.paths.input_dir)
         self.output_dir_edit.setText(spec.paths.output_dir)
         if spec.base_dir is not None:

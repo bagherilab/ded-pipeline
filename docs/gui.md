@@ -144,7 +144,13 @@ after you copy it to a cluster. The optional *Slurm cluster* fields (account,
 partition, total CPUs at once, time limits, memory per CPU, environment setup) go
 into `env.sh` and the Slurm scripts; leave them empty to edit those files on the
 cluster instead. *Total CPUs at once* is how many CPUs a generation uses, in node
-jobs of *CPUs per node* CPUs; the field shows the resulting number of nodes. *Environment setup* is prefilled with the Hyak setup of
+jobs of *CPUs per node* CPUs; the field shows the resulting number of nodes.
+*Java heap per simulation (-Xmx)* (`java_xmx` in `run_spec.json`, also used on
+your computer) caps each ARCADE process's heap; blank leaves the JVM default, a
+quarter of the memory `java` sees, which on a Slurm node is often the whole job's
+memory for every simulation at once. Large simulations (e.g. with vasculature) can
+then exhaust the node job's memory together: set a heap below *Memory per CPU*,
+e.g. `3g` with `4G`; export refuses a heap that is not below it. *Environment setup* is prefilled with the Hyak setup of
 [docs/cluster.md](cluster.md): `module load coenv/jdk/17.0.8`,
 `command -v conda >/dev/null || module load conda` (Lmod refuses to load conda
 when it is already active, and `sbatch` passes your shell's environment on) and

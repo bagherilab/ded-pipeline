@@ -7,6 +7,9 @@ import sys
 import os
 import multiprocessing as mp
 import signal
+from typing import Optional
+
+from inverse_design.gui.spec import normalize_java_xmx
 
 
 # Set in a pool worker once it got SIGTERM: the simulations already queued to it then
@@ -25,13 +28,43 @@ def _init_worker() -> None:
     signal.signal(signal.SIGTERM, _exit_on_sigterm)
 
 
-def run_single_simulation(input_file: Path, output_base_dir: Path, jar_path: str) -> bool:
+def arcade_java_command(
+    jar_path: Path | str,
+    input_file: Path | str,
+    output_dir: Path | str,
+    *,
+    java_xmx: Optional[str] = None,
+) -> list[str]:
+    """Build the headless ARCADE ``patch`` command used by this pipeline."""
+    cmd = ["java"]
+    heap = normalize_java_xmx(java_xmx)
+    if heap is not None:
+        cmd.append(f"-Xmx{heap}")
+    cmd += [
+        "-Djava.awt.headless=true",
+        "-cp",
+        str(jar_path),
+        "arcade.core.ARCADE",
+        "patch",
+        str(input_file),
+        str(output_dir),
+    ]
+    return cmd
+
+
+def run_single_simulation(
+    input_file: Path,
+    output_base_dir: Path,
+    jar_path: str,
+    java_xmx: Optional[str] = None,
+) -> bool:
     """Run a single ARCADE simulation
 
     Args:
         input_file: Path to input XML file
         output_base_dir: Base directory for outputs
         jar_path: Path to arcade_v3.jar
+        java_xmx: Optional heap size (e.g. ``3g``); None or blank omits ``-Xmx``.
 
     Returns:
         bool: True if simulation completed successfully
@@ -44,17 +77,7 @@ def run_single_simulation(input_file: Path, output_base_dir: Path, jar_path: str
 
     # try:
     result = subprocess.run(
-        # ["java", "-Djava.awt.headless=true", "-jar", str(jar_path), "patch", str(input_file), str(output_dir)],
-        [
-            "java",
-            "-Djava.awt.headless=true",
-            "-cp",
-            str(jar_path),
-            "arcade.core.ARCADE",
-            "patch",
-            str(input_file),
-            str(output_dir),
-        ],
+        arcade_java_command(jar_path, input_file, output_dir, java_xmx=java_xmx),
         capture_output=True,
         text=True,
         check=True,
@@ -80,6 +103,7 @@ def run_simulations(
     jar_path: str = "arcade_v3.jar",
     max_workers: int = 4,
     running_index: list[int] = [None],
+    java_xmx: Optional[str] = None,
 ) -> None:
     """Run ARCADE simulations for all input files in parallel
 
@@ -89,6 +113,8 @@ def run_simulations(
         jar_path: Path to arcade_v3.jar
         max_workers: Maximum number of parallel simulations
         running_index: List of indices of the simulations to run
+        java_xmx: Optional ``-Xmx`` heap size (e.g. ``3g``); None or blank uses the
+            JVM default heap.
     """
     logging.basicConfig(
         level=logging.INFO,
@@ -126,6 +152,11 @@ def run_simulations(
 
     logging.info(f"Found {len(input_files)} input files with index in {input_dir.name}")
     logging.info(f"Running simulations with {max_workers} parallel workers")
+    heap = normalize_java_xmx(java_xmx)
+    if heap is not None:
+        logging.info(f"ARCADE Java heap: -Xmx{heap}")
+    else:
+        logging.info("ARCADE Java heap: JVM default (no -Xmx)")
 
     output_dir.mkdir(exist_ok=True, parents=True)
 
@@ -136,7 +167,9 @@ def run_simulations(
         max_workers=max_workers, initializer=_init_worker
     ) as executor:
         future_to_file = {
-            executor.submit(run_single_simulation, input_file, output_dir, jar_path): input_file
+            executor.submit(
+                run_single_simulation, input_file, output_dir, jar_path, java_xmx
+            ): input_file
             for input_file in input_files
         }
 

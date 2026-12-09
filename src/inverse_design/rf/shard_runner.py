@@ -51,6 +51,11 @@ def main(argv=None) -> int:
     parser.add_argument("--n-shards", type=int, required=True)
     parser.add_argument("--n-particles", type=int, required=True)
     parser.add_argument("--workers", type=int, default=32)
+    parser.add_argument(
+        "--java-xmx",
+        default=None,
+        help="ARCADE -Xmx heap size (e.g. 3g). Default: the JVM default heap.",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(
@@ -100,6 +105,7 @@ def main(argv=None) -> int:
         jar_path=args.jar_path,
         max_workers=args.workers,
         running_index=todo,
+        java_xmx=args.java_xmx,
     )
 
     incomplete = [

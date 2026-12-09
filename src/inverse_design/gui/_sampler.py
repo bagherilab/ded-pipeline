@@ -239,7 +239,12 @@ class GuiABCSMCRF(ABCSMCRF):
             f"({self.n_cpu} at a time)",
         )
         core.simulate_particles(
-            Path(input_dir) / "inputs", Path(output_dir), Path(jar_path), missing, self.n_cpu
+            Path(input_dir) / "inputs",
+            Path(output_dir),
+            Path(jar_path),
+            missing,
+            self.n_cpu,
+            java_xmx=self.spec.java_xmx,
         )
 
     # -- metrics and parameters ------------------------------------------------------------

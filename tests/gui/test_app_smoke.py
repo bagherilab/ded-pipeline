@@ -157,12 +157,19 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch
     window.run_dir_edit.setText(str(tmp_path / "run"))
     window.account_edit.setText("cheme")
     window.env_edit.setPlainText("module load coenv/jdk/17.0.8")
+    window.java_xmx_edit.setText("2048m")
     window.go_to(2)
     qapp.processEvents()
 
     spec, problems, _ = window.collect_spec()
     assert problems == []
     assert spec.cluster.account == "cheme" and spec.cluster.partition == ""
+    assert spec.java_xmx == "2048m"
+    window.java_xmx_edit.setText("4g")  # not below the 4G memory per CPU: blocks export
+    _, problems, warnings = window.collect_spec()
+    assert any("-Xmx4g" in p for p in problems)
+    assert not any("-Xmx4g" in w for w in warnings)
+    window.java_xmx_edit.setText("2048m")
     assert [m.name for m in spec.metrics] == ["n_cells", "doub_time_std"]
     assert spec.parameters[2].min == pytest.approx(0.001)
 
@@ -172,6 +179,7 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch
     assert (spec_path.parent / "arcade.jar").is_file()  # copied by default
     assert "#SBATCH --account=cheme" in (spec_path.parent / "slurm_run.sh").read_text()
     assert "module load coenv/jdk/17.0.8" in (spec_path.parent / "env.sh").read_text()
+    assert '"java_xmx": "2048m"' in spec_path.read_text()
     assert export.run_command(spec_path.parent) == window.command_edit.text()
     assert window.dry_run_button.isEnabled()
     reports: list = []
@@ -180,11 +188,13 @@ def test_configure_and_export(qapp, dialogs, fake_backend, tmp_path, monkeypatch
     assert isinstance(ok, bool) and len(reports) == 1
     assert window.last_dry_run[0] is ok
     assert "ARCADE calibration plan" in window.last_dry_run[1]
+    assert "java heap     -Xmx2048m" in window.last_dry_run[1]
 
     other = gui_app.ArcadeSetupWindow()
     assert other.load_run_spec(spec_path)
     assert len(other.selected_parameters()[0]) == 3
     assert other.collect_spec()[1] == []
+    assert other.java_xmx_edit.text() == "2048m"
     assert other.builtin_table.state()["doub_time_std"] == (True, "2")
     assert other.jar_edit.text() == str(spec_path.parent / "arcade.jar")
     assert other.copy_jar_check.isChecked() and other.account_edit.text() == "cheme"

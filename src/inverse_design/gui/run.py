@@ -55,7 +55,12 @@ from inverse_design.gui._runner_core import (
     write_status,
 )
 from inverse_design.gui.candidates import FINAL_CANDIDATES_CSV, METHOD_WEIGHT, find_candidates
-from inverse_design.gui.spec import SPEC_FILENAME, RunSpec, load_spec
+from inverse_design.gui.spec import (
+    SPEC_FILENAME,
+    RunSpec,
+    load_spec,
+    normalize_java_xmx,
+)
 
 logger = logging.getLogger("inverse_design.gui.run")
 pd = LazyModule("pandas")  # loaded on first use: --dry-run does not need it
@@ -210,11 +215,13 @@ def format_plan(spec: RunSpec) -> str:
     if java is not None:
         version = core.java_version(java)
         java = f"{java} (Java {version})" if version is not None else java
+    heap = normalize_java_xmx(spec.java_xmx)
     lines = [
         "ARCADE calibration plan",
         f"  template      {spec.resolve(spec.template_path)}",
         f"  ARCADE JAR    {spec.resolve(spec.jar_path)}",
         f"  java          {java or 'NOT FOUND'}",
+        f"  java heap     {'-Xmx' + heap if heap else 'JVM default (no -Xmx)'}",
     ]
     if spec.custom_metrics_file:
         lines.append(f"  custom file   {spec.resolve(spec.custom_metrics_file)}")
