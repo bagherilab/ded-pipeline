@@ -76,7 +76,8 @@ def main(out_dir: Path) -> None:
         w.total_cpus_spin.setValue(128)
         w.env_edit.setPlainText(ENV_SETUP)
         assert w.export_run_dir() is not None
-        w.filter_edit.setText("_MU")  # the three perturbed parameters on one screen
+        w.filter_edit.setText("_MU")
+        w._sort_params(0)  # the three perturbed parameters first
 
         originals: dict = {}
 

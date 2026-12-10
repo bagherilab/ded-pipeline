@@ -5,7 +5,7 @@
 RUN_DIR is a finished run directory copied back from the cluster: the files the GUI
 exported (run_spec.json, template.xml, the JAR, run.sh, env.sh, slurm_run.sh, ...),
 arcade_outputs/ with every generation's tables and the final files, slurm_logs/ with the
-mode-A job log, dry_run.txt (the output of `bash run.sh --dry-run`) and listing.tsv, the
+logs of slurm_run.sh's jobs, dry_run.txt (the output of `bash run.sh --dry-run`) and listing.tsv, the
 cluster's listing of the folders the video opens (the ARCADE outputs are too large to
 copy back), one line per entry:
 
@@ -56,7 +56,7 @@ LAVENDER, HILITE = "#f1edf7", "#f3ecd9"
 INK, MUTED, GRID = "#1f1a2b", "#6b6578", "#d9d4e3"
 MONO = "DejaVu Sans Mono"
 TOP, BOTTOM = 0.915, 0.075  # content lies between the header and the caption bar
-GUI_WIDTH = 1280  # logical width of the GUI screenshots; marks use logical pixels
+GUI_WIDTH = 980  # logical width of the GUI screenshots; marks use logical pixels
 
 TYPES = {
     ".txt": "Text File",
@@ -99,7 +99,9 @@ ABOUT = {  # the "What it is" column; keys are names or regular expressions
     "combined_grid.json": "ARCADE settings",
     r".*\.CELLS\.json": "cells at one tick",
     r".*\.LOCATIONS\.json": "their positions",
-    r"ded_run_\d+\.out": "the job's log",
+    "slurm_one_node.sh": "or: every generation on one node",
+    r"ded_step_\d+\.out": "one step's log (prepare, analyse)",
+    r"ded_node_\d+_\d+\.out": "one node's simulations",
 }
 
 
@@ -148,7 +150,25 @@ class Run:
         hp = self.spec["hyperparameters"]
         self.n_particles, self.n_generations = hp["n_particles"], hp["n_generations"]
         self.seeds = self.spec["simulation"]["seeds"]
-        self.log = sorted((run_dir / "slurm_logs").glob("ded_run_*.out"))[-1]
+        # slurm_run.sh chains step jobs: the first prepares generation 0, the last
+        # writes the results; each logs the generations it analysed.
+        steps = sorted(
+            (run_dir / "slurm_logs").glob("ded_step_*.out"), key=lambda p: natural(p.name)
+        )
+        self.first_log, self.log = steps[0], steps[-1]
+        stamp = r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),\d+ - INFO - "
+        times, self.ess = [], {}
+        for f in steps:
+            for ln in f.read_text(errors="replace").splitlines():
+                m = re.match(stamp + r"(.*)", ln)
+                if not m:
+                    continue
+                t = dt.datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S")
+                times.append(t)
+                g = re.match(r"Generation (iter_\d+):", m.group(2))
+                if g and g.group(1) not in self.ess:  # when it was first analysed
+                    self.ess[g.group(1)] = f"{t:%H:%M}  {m.group(2)}"
+        self.minutes = round((max(times) - min(times)).total_seconds() / 60)
         self.entries: dict[str, list] = {}  # folder -> [(name, is_dir, size, mtime)]
         self.du: dict[str, int] = {}
         for line in (run_dir / "listing.tsv").read_text().splitlines():
@@ -676,7 +696,7 @@ def dry_run_excerpt(lines: list[str]) -> list[str]:
 
 
 def scene_cluster(run: Run, n: int):
-    job = run.log.stem.split("_")[-1]
+    job = run.first_log.stem.split("_")[-1]
     script = [
         "# on your computer: copy the folder up",
         "$ rsync -av my_calibration/ "
@@ -706,15 +726,12 @@ def scene_cluster(run: Run, n: int):
 
 def scene_log(run: Run, n: int):
     lines = run.text(str(run.log.relative_to(run.dir)))
-    ess = []
-    for ln in lines:
-        m = re.match(r"\d{4}-\d\d-\d\d (\d\d:\d\d):\d\d,\d+ - INFO - (Generation iter_.*)", ln)
-        if m:
-            ess.append(f"{m.group(1)}  {m.group(2)}")
+    ess = [run.ess[g] for g in sorted(run.ess, key=natural)]
     start = next(k for k, ln in enumerate(lines) if ln.startswith("Generation-"))
     skip = ("Building tree", "written to", "summary figure", "representative", "(The")
     tail = [ln for ln in lines[start:] if ln.strip() and not ln.lstrip().startswith(skip)]
-    log = [f"$ cat slurm_logs/{run.log.name}", "…", *ess, *tail]
+    log = ["# slurm_logs/ded_step_*.out: when each generation was analysed", *ess,
+           f"$ cat slurm_logs/{run.log.name}   # the last step", "…", *tail]  # fmt: skip
     hl = tuple(
         k
         for k, ln in enumerate(log)
@@ -725,7 +742,7 @@ def scene_log(run: Run, n: int):
         frame(
             fig,
             (7, 8),
-            "The job log: 5 generations in 36 min",
+            f"The job logs: {run.n_generations} generations in {run.minutes} min",
             "cluster",
             "The log ends with each metric's target, the last generation and candidate 1",
             fade(n, i, 8),
@@ -894,7 +911,7 @@ def scene_summary(run: Run, n: int):
             (8, 9),
             "Copy back the results: final_summary.png",
             "local",
-            "Weighted histograms: parameters (blue; red line: template value) and metrics "
+            "Weighted histograms: parameters (blue; dotted line: template value) and metrics "
             "(green; red line: target)",
             fade(n, i, 8),
         )
@@ -1001,10 +1018,10 @@ def build_scenes(run: Run, screens: Path) -> list:
         np.asarray(Image.open(screens / f"gui_screen{k}.png").convert("RGB")) for k in (1, 2, 3)
     ]
     hp = run.spec["hyperparameters"]
-    ticked = [(30, y, 752, y + 23) for y in (416, 464, 728)]
+    ticked = [(29, y, 936, y + 23) for y in (346, 370, 394)]  # sorted ticked-first
     ded = (
-        f"DED search settings: the paper's defaults are 1024 particles x 5 generations; "
-        f"this demo uses {hp['n_particles']} to finish in 36 min"
+        f"DED settings: the paper uses 1024 particles; this demo "
+        f"{hp['n_particles']}, done in {run.minutes} min"
     )
     return [
         scene_intro(run, int(6 * FPS)),
@@ -1014,7 +1031,7 @@ def build_scenes(run: Run, screens: Path) -> list:
             (3, 3),
             "GUI screen 1: template, parameters",
             [
-                ("required", "The ARCADE template and JAR", [(24, 146, 494, 194)]),
+                ("required", "The ARCADE template and JAR", [(22, 126, 872, 178)]),
                 (
                     "required",
                     "Tick the parameters to calibrate; Min and Max are their "
@@ -1023,9 +1040,9 @@ def build_scenes(run: Run, screens: Path) -> list:
                 ),
                 (
                     "optional",
-                    f"ARCADE settings, read from the template (this demo: "
-                    f"{run.seeds} seeds instead of 10, to save time)",
-                    [(822, 104, 1272, 334)],
+                    f"ARCADE settings, read from the template; click to unfold "
+                    f"(this demo: {run.seeds} seeds instead of 10, to save time)",
+                    [(10, 236, 970, 271)],
                 ),
             ],
             int(7.5 * FPS),
@@ -1036,8 +1053,8 @@ def build_scenes(run: Run, screens: Path) -> list:
             (3, 3),
             "GUI screen 2: target metrics",
             [
-                ("required", "Tick the metrics and type each target", [(28, 166, 366, 256)]),
-                ("optional", "Your own metrics, as a Python file", [(6, 518, 1274, 802)]),
+                ("required", "Tick the metrics and type each target", [(28, 147, 334, 202)]),
+                ("optional", "Your own metrics, as a Python file", [(10, 367, 970, 402)]),
             ],
             int(5 * FPS),
             "Each metric is the median across a parameter set's seeds",
@@ -1047,21 +1064,25 @@ def build_scenes(run: Run, screens: Path) -> list:
             (3, 4),
             "GUI screen 3: DED settings, export",
             [
-                ("optional", ded, [(6, 100, 434, 456)]),
-                ("required", "Where to write the run folder", [(446, 132, 1254, 155)]),
                 (
-                    "optional",
-                    "Slurm settings (or edit them on the cluster)",
-                    [(430, 316, 1274, 586)],
+                    "required",
+                    "The run folder, and where it runs",
+                    [(20, 126, 956, 178)],
                 ),
+                (
+                    "required",
+                    "Your Slurm account (env.sh is prefilled)",
+                    [(20, 214, 956, 240)],
+                ),
+                ("optional", ded, [(10, 368, 970, 444)]),
                 (
                     "action",
                     "Export writes the run folder",
-                    [(1090, 616, 1254, 654)],
+                    [(792, 541, 952, 575)],
                 ),
             ],
             int(9 * FPS),
-            "Only the run directory is required on this screen",
+            "Folded sections hold the defaults; unfold one to change it",
         ),
         scene_export_dir(run, int(4.5 * FPS)),
         scene_run_spec(run, int(4 * FPS)),

@@ -288,17 +288,19 @@ state: waiting
 detail: iter_2: 128 simulations on 4 nodes x 32 CPUs (job 43790001); the next step (job 43790002) starts when they end
 ```
 
-On one node of 32 CPUs (`sbatch slurm_one_node.sh`) the whole calibration took
-36 minutes (about 7 minutes per generation); `slurm_run.sh` spreads each
-generation over the nodes of *Total CPUs at once*. When `run_status.txt` says
+`slurm_run.sh` spreads each generation over the nodes of *Total CPUs at once*: on
+4 nodes of 32 CPUs this calibration took 80 minutes from `sbatch` to the results,
+about 5 minutes of simulations per generation, the rest mostly Slurm queue time
+between the chained jobs. `sbatch slurm_one_node.sh` runs every generation in
+one job on one node instead. When `run_status.txt` says
 `state: finished`, the last step job's log (`slurm_logs/ded_step_<job>.out`) ends
 with the comparison:
 
 ```text
   metric               target        median    wtd median
-  doub_time              43.2        43.309        43.001
-  colony_growth          28.4        28.786          28.5
-  symmetry                0.9           0.9           0.9
+  doub_time              43.2        43.627        43.466
+  colony_growth          28.4        28.893        28.714
+  symmetry                0.9        0.8995         0.904
 ```
 
 ### Step 9 on your computer: choose a parameter set
@@ -315,16 +317,16 @@ generation, densest first, with its parameters and its metrics:
 | candidate | particles nearby | `SYNTHESIS_DURATION_MU` | `CELL_VOLUME_MU` | `MIGRATORY_THRESHOLD_MU` | `doub_time` | `colony_growth` | `symmetry` |
 |---|---|---|---|---|---|---|---|
 | generating value / target | | 637 | 2250 | 10 | 43.2 | 28.4 | 0.90 |
-| **1** | 63 | 682 | 2342 | 9.1 | 42.4 | 29.5 | 0.97 |
-| 2 | 55 | 572 | 2323 | 13.7 | 42.0 | 31.1 | 0.93 |
-| 3 | 6 | 420 | 1597 | 3.6 | 38.2 | 27.7 | 0.90 |
-| 4 | 4 | 526 | 1668 | 12.0 | 40.3 | 27.5 | 0.89 |
+| **1** | 67 | 708 | 2420 | 12.1 | 43.6 | 30.8 | 0.91 |
+| 2 | 49 | 610 | 2618 | 8.7 | 47.1 | 25.2 | 0.87 |
+| 3 | 12 | 567 | 2111 | 14.4 | 43.3 | 28.0 | 0.89 |
 
-Candidate 1 lies within 10 % of every generating value, and its metrics within
-8 % of the targets (the seed-to-seed spread of `colony_growth` alone is about
+Candidate 1 lies within 22 % of every generating value, and its metrics within
+9 % of the targets (the seed-to-seed spread of `colony_growth` alone is about
 8 %).
-Candidate 2 fits about as well with a different `MIGRATORY_THRESHOLD_MU`: the
-metrics barely constrain it, which is the equifinality the paper describes.
+Candidate 3 matches the targets even more closely with `MIGRATORY_THRESHOLD_MU`
+at 14.4, 44 % above the generating value: the metrics barely constrain it, which
+is the equifinality the paper describes.
 `final_summary.png` shows the weighted last generation: parameters on top (gray
 dotted line: the template value, a reference only) and metrics below (red dashed
 line: the target):

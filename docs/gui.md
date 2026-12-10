@@ -147,7 +147,7 @@ control the search, not a single simulation: particles per generation, number of
 generations, random-forest settings (`n_trees`, `min_samples_leaf`) and
 `random_state`. The defaults are the
 paper's ARCADE calibration; fewer particles finish sooner but fit less closely
-(the README's worked example uses 128 to finish in about 36 minutes). Choose a run directory and click *Export run directory*; *Dry run*
+(the README's worked example uses 128 and finished in 80 minutes on 4 nodes). Choose a run directory and click *Export run directory*; *Dry run*
 then checks the exported directory (Java, JAR, template, metrics) and shows the
 plan.
 
