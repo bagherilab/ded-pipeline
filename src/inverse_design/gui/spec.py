@@ -296,6 +296,9 @@ class RunSpec:
     def to_dict(self) -> dict:
         d = asdict(self)
         d.pop("base_dir", None)
+        if d["cluster"].get("use_slurm", True):
+            # The default: left out, so an older install on the cluster reads the spec.
+            d["cluster"].pop("use_slurm", None)
         return d
 
     @classmethod

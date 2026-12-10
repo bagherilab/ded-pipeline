@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -402,9 +403,13 @@ def test_run_on_this_computer(qapp, dialogs, fake_backend, tmp_path):
     spec_path = window.export_run_dir()
     assert spec_path is not None
 
+    assert json.loads(spec_path.read_text())["cluster"]["use_slurm"] is False
     other = gui_app.ArcadeSetupWindow()
     assert other.load_run_spec(spec_path)
     assert not other.runs_on_slurm()
+    other.set_runs_on_slurm(True)
+    slurm_spec = other.collect_spec()[0]
+    assert "use_slurm" not in slurm_spec.to_dict()["cluster"]  # older installs read it
     window.close()
     other.close()
 
