@@ -50,23 +50,28 @@ poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_
 ```
 
 **What you must fill in** (marked `*` in the GUI): the XML template, the ARCADE
-JAR, at least one ticked parameter, at least one metric with its target, and the
-run directory. Everything else has a working default: the ARCADE simulation
-settings come from the template, the DED hyperparameters default to the paper's
-ARCADE calibration (1024 particles, 5 generations), and the Slurm fields can be
-filled in on the cluster instead. Boxes marked *(optional)* can be left as they
-are.
+JAR, at least one ticked parameter, at least one metric with its target, the run
+directory and, to run on a Slurm cluster, the Slurm account. Everything else has a
+working default and sits in a folded *(optional)* section (▸ with a one-line
+summary; click it to unfold): the ARCADE simulation settings come from the template, the DED settings
+default to the paper's ARCADE calibration (1024 particles, 5 generations). A
+section with a problem unfolds itself and turns red. *File → Open run_spec.json…*
+reloads an exported run directory to change it.
 
 ## Screen 1 — ARCADE template & parameters
 
 ![Screen 1: ARCADE template and parameters](img/gui_screen1.png)
 
 Pick your XML template and the ARCADE JAR (file dialogs open at the repository
-root). The GUI lists, alphabetically, every numeric parameter
+root; the left-hand list holds the repository, your home folder and the folders
+you used last, one click each). The GUI lists, alphabetically, every numeric parameter
 in the template (plain numbers and the MU/SIGMA or MIN/MAX fields of
-`NORMAL(...)`/`UNIFORM(...)`). Tick the ones to perturb and edit their uniform
-prior range (default 0.5x-1.5x of the template value); unticked parameters keep
-the template value. The *ARCADE simulation settings* (seeds per particle,
+`NORMAL(...)`/`UNIFORM(...)`). Tick the ones to perturb (a click anywhere in the
+*Perturb* cell) and edit their uniform prior range in the white *Min*/*Max*
+cells (default 0.5x-1.5x of the template value); unticked rows are grey and keep
+the template value. In every table, white cells can be edited or ticked and grey
+cells cannot. Click a column title to sort by it (again to reverse); hover a row
+to see where the parameter is in the XML. The *ARCADE simulation settings* (seeds per particle,
 duration, snapshot interval, radius, margin) are prefilled from `<series>` and
 apply to every simulation: one particle is one parameter set, simulated once per
 seed. Every particle stays inside the ranges, and perturbed `UNIFORM` fields
@@ -77,9 +82,11 @@ GUI warns about odd values.
 
 ![Screen 2: target metrics](img/gui_screen2.png)
 
-Tick built-in metrics (doubling time, colony growth, symmetry, ...) and enter one
-target value each, for the median across seeds and/or the SD across seeds
-(`_std`). For your own metrics, click *New from template…*: it writes a
+Tick built-in metrics (doubling time, colony growth, symmetry, ...) under the
+*Fit* before *Median target* and/or the one before *SD target* (the SD across
+seeds, `_std`); the target cell next to each tick turns white: enter the target
+value there. For your own metrics,
+unfold *Custom metrics* and click *New file with examples…*: it writes a
 `custom_metrics.py` with three working examples (`final_living_cells`, which
 wraps a function of your own, `final_diameter_mm`, `late_growth_mm_per_day`). The rules for a custom metric:
 
@@ -128,22 +135,27 @@ before you start a run. The targets in the screenshots are illustrative.
 
 ![Screen 3: DED settings and export](img/gui_screen3.png)
 
-These optional settings control the DED search, not a single simulation:
-particles per generation, number of generations, random-forest settings
-(`n_trees`, `min_samples_leaf`), `random_state`, and *CPUs per node* (`n_cpu`:
-the ARCADE simulations one node job runs at once, 32 on Hyak; on your computer,
-the simulations run at once). The defaults are the
+Choose the run directory (*Browse…* on a folder that is not empty suggests a new
+`<template>_<date>` folder inside it) and where it runs: *Slurm cluster* or *This
+computer*. *This computer* hides the Slurm fields; the Slurm scripts are still
+written, so the folder can go to a cluster later.
+
+*Resources* holds *CPUs per node* (`n_cpu`: the ARCADE simulations one node job
+runs at once, 32 on Hyak; on *This computer*, the simulations run at once), the
+Java heap and, on Slurm, total CPUs, memory per CPU and time limits. *DED settings*
+control the search, not a single simulation: particles per generation, number of
+generations, random-forest settings (`n_trees`, `min_samples_leaf`) and
+`random_state`. The defaults are the
 paper's ARCADE calibration; fewer particles finish sooner but fit less closely
-(the README's worked example uses 128 to finish in about 36 minutes). Choose a run directory and click *Export run directory*; *Dry run*
+(the README's worked example uses 128 and finished in 80 minutes on 4 nodes). Choose a run directory and click *Export run directory*; *Dry run*
 then checks the exported directory (Java, JAR, template, metrics) and shows the
 plan.
 
-*Copy the ARCADE JAR into the run directory* (on by default) puts the JAR next to
-`run_spec.json` and stores a relative `jar_path`, so the folder runs unchanged
-after you copy it to a cluster. The optional *Slurm cluster* fields (account,
-partition, total CPUs at once, time limits, memory per CPU, environment setup) go
-into `env.sh` and the Slurm scripts; leave them empty to edit those files on the
-cluster instead. *Total CPUs at once* is how many CPUs a generation uses, in node
+*Copy the ARCADE JAR into the run directory* (under *Run directory contents*, on
+by default) puts the JAR next to `run_spec.json` and stores a relative
+`jar_path`, so the folder runs unchanged after you copy it to a cluster. The
+*Slurm cluster* fields (account, partition, environment setup) and the Slurm
+resources go into `env.sh` and the Slurm scripts. *Total CPUs at once* is how many CPUs a generation uses, in node
 jobs of *CPUs per node* CPUs; the field shows the resulting number of nodes.
 *Java heap per simulation (-Xmx)* (`java_xmx` in `run_spec.json`, also used on
 your computer) caps each ARCADE process's heap; blank leaves the JVM default, a
@@ -151,7 +163,7 @@ quarter of the memory `java` sees, which on a Slurm node is often the whole job'
 memory for every simulation at once. Large simulations (e.g. with vasculature) can
 then exhaust the node job's memory together: set a heap below *Memory per CPU*,
 e.g. `3g` with `4G`; export refuses a heap that is not below it. *Environment setup* is prefilled with the Hyak setup of
-[docs/cluster.md](cluster.md): `module load coenv/jdk/17.0.8`,
+[docs/cluster.md](cluster.md): `module load openjdk/23.0.1` (ARCADE needs Java 21 or newer),
 `command -v conda >/dev/null || module load conda` (Lmod refuses to load conda
 when it is already active, and `sbatch` passes your shell's environment on) and
 `conda activate /gscratch/<group>/<user>/ded_env`, with `<group>` taken from

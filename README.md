@@ -203,27 +203,31 @@ poetry run python -m inverse_design.gui src/inverse_design/sample_inputs/sample_
 (`src/inverse_design/sample_inputs/sample_combined_v3.xml`) and the ARCADE JAR
 (`src/inverse_design/models/arcade-logging-necrotic.jar`, from
 [Installation](#arcade-jar)),
-set 3 seeds per particle, tick the parameters to perturb and set their uniform
-prior ranges (the list is alphabetical; the filter `_MU` shows the 14 mean
-parameters, of which the example ticks `CELL_VOLUME_MU`, `MIGRATORY_THRESHOLD_MU`
-and `SYNTHESIS_DURATION_MU`); the rest keep their
-template values.
+set 3 seeds per particle (unfold *ARCADE simulation settings*), tick the
+parameters to perturb and set their uniform prior ranges in the white *Min*/*Max*
+cells (the list is alphabetical, a click on a column title sorts it; the filter
+`_MU` shows the 14 mean parameters, of which the example ticks `CELL_VOLUME_MU`,
+`MIGRATORY_THRESHOLD_MU` and `SYNTHESIS_DURATION_MU`); the rest keep their
+template values. Fields marked `*` are required; folded *(optional)* sections
+show their defaults in one line.
 
 ![Screen 1: ARCADE template and parameters](docs/img/gui_screen1.png)
 
 **Screen 2: target metrics.** Tick built-in metrics (doubling time, colony
-growth, symmetry, ...) or write your own in `custom_metrics.py`, and enter a
-target for each. A custom metric can call analysis code you already have: it gets
+growth, symmetry, ...) under *Fit*, or write your own in `custom_metrics.py`
+(*Custom metrics*), and enter a target for each in the cell that turns white. A custom metric can call analysis code you already have: it gets
 the raw ARCADE file paths, and the modules you add under *Analysis code* are copied
 into the run directory ([docs/gui.md](docs/gui.md#screen-2--target-metrics)).
 
 ![Screen 2: target metrics](docs/img/gui_screen2.png)
 
-**Screen 3: DED settings and export.** Set particles, generations and *CPUs per
-node* (32 on Hyak). For the cluster, fill in *Account* (your Slurm account
-`<group>`; on Hyak, `hyakalloc` lists it and its free CPUs), *Cluster folder*
-(your folder `<user>` under `/gscratch/<group>/`, often your NetID) and *Total
-CPUs at once* (how many CPUs a generation uses; 128 = 4 nodes of 32).
+**Screen 3: DED settings and export.** Choose the run directory and *Run on:
+Slurm cluster* (*This computer* hides the Slurm fields). Fill in *Account* (your
+Slurm account `<group>`; on Hyak, `hyakalloc` lists it and its free CPUs) and
+*Cluster folder* (your folder `<user>` under `/gscratch/<group>/`, often your
+NetID). Unfold *Resources* for *CPUs per node* (32 on Hyak) and *Total CPUs at
+once* (how many CPUs a generation uses; 128 = 4 nodes of 32), and *DED settings*
+for particles and generations.
 *Environment setup* then reads `conda activate /gscratch/<group>/<user>/ded_env`,
 the environment you create in step 5; with *Account* `cheme` it reads the lab's
 shared environment, `conda activate /gscratch/cheme/chiu/ded_env`, instead. Then
@@ -258,7 +262,7 @@ mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user>
 git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
 # now on the compute node:
-module load conda coenv/jdk/17.0.8
+module load conda openjdk/23.0.1
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
 python -m pip install -e ./ded-pipeline
 python -c "import inverse_design" && echo "installed"   # must print: installed
@@ -275,7 +279,7 @@ $ rsync -av my_calibration/ <user>@klone.hyak.uw.edu:/gscratch/<group>/<user>/ru
 $ ssh <user>@klone.hyak.uw.edu
 $ cd /gscratch/<group>/<user>/runs/my_calibration
 $ source env.sh && bash run.sh --dry-run
-  java          /mmfs1/sw/contrib/coenv-src/jdk/17.0.8/bin/java (Java 17)
+  java          /sw/openjdk/23.0.1/bin/java (Java 23)
   128 particles x 5 generations = 640 particles, 1920 ARCADE replicates
 OK: the setup is runnable.
 $ sbatch slurm_run.sh
@@ -284,17 +288,19 @@ state: waiting
 detail: iter_2: 128 simulations on 4 nodes x 32 CPUs (job 43790001); the next step (job 43790002) starts when they end
 ```
 
-On one node of 32 CPUs (`sbatch slurm_one_node.sh`) the whole calibration took
-36 minutes (about 7 minutes per generation); `slurm_run.sh` spreads each
-generation over the nodes of *Total CPUs at once*. When `run_status.txt` says
+`slurm_run.sh` spreads each generation over the nodes of *Total CPUs at once*: on
+4 nodes of 32 CPUs this calibration took 80 minutes from `sbatch` to the results,
+about 5 minutes of simulations per generation, the rest mostly Slurm queue time
+between the chained jobs. `sbatch slurm_one_node.sh` runs every generation in
+one job on one node instead. When `run_status.txt` says
 `state: finished`, the last step job's log (`slurm_logs/ded_step_<job>.out`) ends
 with the comparison:
 
 ```text
   metric               target        median    wtd median
-  doub_time              43.2        43.309        43.001
-  colony_growth          28.4        28.786          28.5
-  symmetry                0.9           0.9           0.9
+  doub_time              43.2        43.627        43.466
+  colony_growth          28.4        28.893        28.714
+  symmetry                0.9        0.8995         0.904
 ```
 
 ### Step 9 on your computer: choose a parameter set
@@ -311,16 +317,16 @@ generation, densest first, with its parameters and its metrics:
 | candidate | particles nearby | `SYNTHESIS_DURATION_MU` | `CELL_VOLUME_MU` | `MIGRATORY_THRESHOLD_MU` | `doub_time` | `colony_growth` | `symmetry` |
 |---|---|---|---|---|---|---|---|
 | generating value / target | | 637 | 2250 | 10 | 43.2 | 28.4 | 0.90 |
-| **1** | 63 | 682 | 2342 | 9.1 | 42.4 | 29.5 | 0.97 |
-| 2 | 55 | 572 | 2323 | 13.7 | 42.0 | 31.1 | 0.93 |
-| 3 | 6 | 420 | 1597 | 3.6 | 38.2 | 27.7 | 0.90 |
-| 4 | 4 | 526 | 1668 | 12.0 | 40.3 | 27.5 | 0.89 |
+| **1** | 67 | 708 | 2420 | 12.1 | 43.6 | 30.8 | 0.91 |
+| 2 | 49 | 610 | 2618 | 8.7 | 47.1 | 25.2 | 0.87 |
+| 3 | 12 | 567 | 2111 | 14.4 | 43.3 | 28.0 | 0.89 |
 
-Candidate 1 lies within 10 % of every generating value, and its metrics within
-8 % of the targets (the seed-to-seed spread of `colony_growth` alone is about
+Candidate 1 lies within 22 % of every generating value, and its metrics within
+9 % of the targets (the seed-to-seed spread of `colony_growth` alone is about
 8 %).
-Candidate 2 fits about as well with a different `MIGRATORY_THRESHOLD_MU`: the
-metrics barely constrain it, which is the equifinality the paper describes.
+Candidate 3 matches the targets even more closely with `MIGRATORY_THRESHOLD_MU`
+at 14.4, 44 % above the generating value: the metrics barely constrain it, which
+is the equifinality the paper describes.
 `final_summary.png` shows the weighted last generation: parameters on top (gray
 dotted line: the template value, a reference only) and metrics below (red dashed
 line: the target):
@@ -344,7 +350,7 @@ Hyak:
 mkdir -p /gscratch/<group>/<user>/runs && cd /gscratch/<group>/<user> && git clone https://github.com/bagherilab/ded-pipeline.git
 srun -A <group> -p compute -c 4 --mem=8G --time=01:00:00 --pty bash
 # on the compute node (wait for its prompt):
-module load conda coenv/jdk/17.0.8
+module load conda openjdk/23.0.1
 conda create -y -p $PWD/ded_env python=3.11 && conda activate $PWD/ded_env
 python -m pip install -e ./ded-pipeline && python -c "import inverse_design"
 python -m inverse_design.gui.pack_env && exit   # one file; jobs unpack it to local disk

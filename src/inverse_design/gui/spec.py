@@ -197,9 +197,14 @@ class ClusterSettings:
     job_time: str = "1-00:00:00"
     task_time: str = "08:00:00"
     mem_per_cpu: str = "4G"
+    # False: the run executes on the user's computer (run.sh), so the Slurm fields are not
+    # checked (the Slurm scripts are still written, with these values).
+    use_slurm: bool = True
 
     def problems(self) -> list[str]:
         out: list[str] = []
+        if not self.use_slurm:
+            return out
         for name in ("account", "user", "partition", "job_time", "task_time", "mem_per_cpu"):
             value = getattr(self, name)
             if any(ch.isspace() for ch in value) or "#" in value:
@@ -284,13 +289,16 @@ class RunSpec:
         if xmx_problem is not None:
             problems.append(xmx_problem)
         memory_problem = java_xmx_memory_problem(self.java_xmx, self.cluster.mem_per_cpu)
-        if memory_problem is not None:
+        if memory_problem is not None and self.cluster.use_slurm:
             problems.append(memory_problem)
         return problems
 
     def to_dict(self) -> dict:
         d = asdict(self)
         d.pop("base_dir", None)
+        if d["cluster"].get("use_slurm", True):
+            # The default: left out, so an older install on the cluster reads the spec.
+            d["cluster"].pop("use_slurm", None)
         return d
 
     @classmethod

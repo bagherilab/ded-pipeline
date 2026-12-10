@@ -10,12 +10,13 @@ from __future__ import annotations
 import math
 import re
 import sys
+from datetime import date
 import traceback
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Optional, Sequence
 
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import QThread, Qt, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QPalette
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -39,8 +40,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QRadioButton,
     QScrollArea,
     QSpinBox,
+    QSplitter,
     QStackedWidget,
     QStatusBar,
     QTableWidget,
@@ -50,6 +53,11 @@ from PySide6.QtWidgets import (
 )
 
 from inverse_design.gui import constraints, export, metrics_plugin, xml_template
+from inverse_design.gui._widgets import (
+    CenteredCheckDelegate,
+    CollapsibleSection,
+    NoFocusDelegate,
+)
 from inverse_design.gui.spec import (
     ClusterSettings,
     DEFAULT_JAVA_XMX,
@@ -66,6 +74,8 @@ from inverse_design.gui.spec import (
 )
 
 TICKS_PER_DAY = 1440  # 1 ARCADE tick = 1 minute
+# Hyak's Java module: newer ARCADE JARs need Java 21+, and Hyak has no JDK 21 module.
+HYAK_JAVA_MODULE = "openjdk/23.0.1"
 XML_FILTER = "ARCADE XML template (*.xml);;All files (*)"
 
 
@@ -91,25 +101,82 @@ STAGE_NAMES = (
 PRIMARY_STYLE = "font-weight: bold; background: #d8e8d2;"
 SMALL_BUTTON_STYLE = "min-height: 0px; padding: 2px 10px;"
 INVALID_BG = QColor("#f6d3d3")
+# White cells can be typed in or clicked; every other cell is grey.
+READONLY_BG = QColor("#ececec")  # information only (name, template value, description)
+LOCKED_BG = QColor("#e4e4e4")  # a cell that cannot be edited until its row is ticked
+LOCKED_FG = QColor("#8a8a8a")
+INDEX_ROLE = Qt.ItemDataRole.UserRole  # parameter table: the row's index in detected
+
+
+class SortItem(QTableWidgetItem):
+    """Sorts numbers by value, tick boxes ticked first, and other text by name."""
+
+    def _key(self) -> tuple:
+        if not self.text() and self.data(Qt.ItemDataRole.CheckStateRole) is not None:
+            return (0, self.checkState() != Qt.CheckState.Checked)
+        value = _parse_float(self.text())
+        return (1, value) if value is not None else (2, self.text().lower())
+
+    def __lt__(self, other: QTableWidgetItem) -> bool:
+        mine = self._key()
+        theirs = other._key() if isinstance(other, SortItem) else (2, other.text().lower())
+        if mine[0] != theirs[0]:
+            return mine[0] < theirs[0]
+        return mine[1] < theirs[1]
+
+
+def _readonly_item(text: str) -> QTableWidgetItem:
+    item = SortItem(text)
+    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+    item.setData(Qt.ItemDataRole.BackgroundRole, READONLY_BG)
+    return item
+
+
+def _toggle_check(item: QTableWidgetItem) -> None:
+    checked = item.checkState() == Qt.CheckState.Checked
+    item.setCheckState(Qt.CheckState.Unchecked if checked else Qt.CheckState.Checked)
+
+
+def _check_item(checked: bool) -> QTableWidgetItem:
+    """A tick box cell toggled by a click anywhere in it (see ``_toggle_check``)."""
+    item = SortItem()
+    item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+    item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+    return item
+
+
+def _set_unlocked(item: QTableWidgetItem, unlocked: bool) -> None:
+    """Editable (white) when its row is ticked, else locked (grey)."""
+    flags = Qt.ItemFlag.ItemIsEnabled
+    if unlocked:
+        flags |= Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsSelectable
+    item.setFlags(flags)
+    if item.data(Qt.ItemDataRole.BackgroundRole) != INVALID_BG:
+        item.setData(Qt.ItemDataRole.BackgroundRole, None if unlocked else LOCKED_BG)
+    item.setData(Qt.ItemDataRole.ForegroundRole, None if unlocked else LOCKED_FG)
+
+
 CUSTOM_HELP = (
     "A custom metrics file is a plain Python file with one function per metric. Each "
     "function receives ONE seed of one particle and returns a float; the pipeline takes "
     "the median (column <name>) and the SD (column <name>_std) across seeds. To reuse "
     "your own analysis code, pass it the raw files: seed.cells_file(t), "
     "seed.locations_file(t), seed.last_timestamp. Add the modules it imports under "
-    "Analysis code: they are copied into the run directory. New from template… shows "
-    "examples."
+    "Analysis code: they are copied into the run directory. 'New file with examples…' "
+    "writes a commented example file."
 )
-CLUSTER_NOTE = (
-    "run.sh runs every generation until final_particles.csv, final_candidates.csv and "
-    "final_summary.png exist; re-running it resumes. On a Slurm cluster, copy the whole "
-    "folder there, then: source env.sh && bash run.sh --dry-run; sbatch slurm_run.sh. "
-    "README.txt in the folder lists every step."
+CUSTOM_HELP_SHORT = "Your own metrics: a .py file with one function per metric (hover for details)."
+SLURM_RUN_NOTE = (
+    "Copy the run directory to the cluster, then: source env.sh && bash run.sh --dry-run; "
+    "sbatch slurm_run.sh. Re-submitting resumes; README.txt in the folder lists every step."
+)
+LOCAL_RUN_NOTE = (
+    "Runs every generation on this computer until final_summary.png exists; re-running resumes."
 )
 SLURM_NOTE = (
-    "Written into env.sh and the Slurm scripts; leave a field empty to fill it in on the "
-    "cluster. sbatch slurm_run.sh runs every generation over several nodes of 'CPUs per "
-    "node' CPUs each. env.sh must load Java 11+ and the Python environment of inverse_design."
+    "Written into env.sh and the Slurm scripts. sbatch slurm_run.sh runs every generation "
+    "over several nodes of 'CPUs per node' CPUs each. env.sh must load Java and the Python "
+    "environment of inverse_design."
 )
 TOTAL_CPUS_NOTE = (
     "How many CPUs one generation uses at once, in node jobs of 'CPUs per node' CPUs "
@@ -124,7 +191,7 @@ JAVA_XMX_NOTE = (
     f"e.g. {EXAMPLE_JAVA_XMX} with 4G."
 )
 ENV_PLACEHOLDER = (
-    "e.g. (Hyak)\nmodule load coenv/jdk/17.0.8\ncommand -v conda >/dev/null || module load conda\n"
+    f"e.g. (Hyak)\nmodule load {HYAK_JAVA_MODULE}\ncommand -v conda >/dev/null || module load conda\n"
     "conda activate /gscratch/<group>/<user>/ded_env"
 )
 ENV_NOTE = (
@@ -152,7 +219,7 @@ def default_env_setup(account: str, user: str) -> str:
     # `module load conda` fails when conda is already active (Lmod refuses it, and sbatch
     # passes the submitting shell's environment on), so load it only when conda is missing.
     return (
-        "module load coenv/jdk/17.0.8\n"
+        f"module load {HYAK_JAVA_MODULE}\n"
         "command -v conda >/dev/null || module load conda\n"
         f"conda activate {env}"
     )
@@ -180,13 +247,14 @@ DED_NOTE = (
     "settings of Screen 1 (all its seeds)."
 )
 DED_DEFAULTS_NOTE = (
-    "Each generation simulates 'Particles per generation' parameter sets, each with every "
-    "seed of Screen 1. The defaults are the paper's ARCADE calibration (1024 particles, "
-    "5 generations: gen-0 to gen-4); fewer particles finish sooner but fit less closely. "
-    "On a cluster, 'CPUs per node' is the CPUs one node job uses (32 on Hyak's 40-core "
-    "nodes); on this computer, the simulations run at a time."
+    "The defaults are the paper's ARCADE calibration (1024 particles, 5 generations); "
+    "fewer particles finish sooner but fit less closely."
 )
-REQUIRED_NOTE = "Fields marked * are required; boxes marked (optional) can keep their defaults."
+CPU_NOTE = (
+    "On a cluster, the CPUs one node job uses (32 on Hyak's 40-core nodes); on this "
+    "computer, how many simulations run at a time."
+)
+REQUIRED_NOTE = "Fields marked * are required."
 
 
 def _fmt(value: float) -> str:
@@ -243,29 +311,60 @@ class DaysSpinBox(QDoubleSpinBox):
 
 
 class MetricTable(QTableWidget):
-    """One row per metric; tick the median and/or SD (``_std``) statistic and set targets."""
+    """One row per metric; tick the median and/or SD (``_std``) statistic and set targets.
+
+    A target cell is editable only while its statistic is ticked; a click anywhere in a
+    tick cell toggles it.
+    """
 
     COLUMNS = (
         "Metric",
         "Unit",
-        "Fit median",
+        "Fit",
         "Median target",
-        "Fit SD (_std)",
-        "SD target",
+        "Fit",
+        "SD target (_std)",
         "Description",
     )
+    COLUMN_TIPS = {
+        2: "Tick to fit the median across seeds, then enter its target",
+        4: "Tick to fit the SD across seeds (column <name>_std), then enter its target",
+    }
     STATS = ((2, 3, ""), (4, 5, "_std"))
 
     def __init__(self) -> None:
         super().__init__(0, len(self.COLUMNS))
         self.setHorizontalHeaderLabels(self.COLUMNS)
+        for col, tip in self.COLUMN_TIPS.items():
+            self.horizontalHeaderItem(col).setToolTip(tip)
         self.verticalHeader().setVisible(False)
         self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.setAlternatingRowColors(True)
+        self.setItemDelegate(NoFocusDelegate(self))
+        self._check_delegate = CenteredCheckDelegate(self)
         header = self.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        for check_col, target_col, _ in self.STATS:
+            self.setItemDelegateForColumn(check_col, self._check_delegate)
+            header.setSectionResizeMode(check_col, QHeaderView.ResizeMode.Fixed)
+            self.setColumnWidth(check_col, 34)
+            header.setSectionResizeMode(target_col, QHeaderView.ResizeMode.Fixed)
+            self.setColumnWidth(target_col, 110)
         header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         self.names: list[str] = []
+        self.cellClicked.connect(self._on_cell_clicked)
+
+    def _on_cell_clicked(self, row: int, col: int) -> None:
+        for check_col, _, _ in self.STATS:
+            if col == check_col:
+                _toggle_check(self.item(row, col))
+                self._lock_targets(row)
+
+    def _lock_targets(self, row: int) -> None:
+        self.blockSignals(True)
+        for check_col, target_col, _ in self.STATS:
+            checked = self.item(row, check_col).checkState() == Qt.CheckState.Checked
+            _set_unlocked(self.item(row, target_col), checked)
+        self.blockSignals(False)
 
     def set_metrics(self, rows: Sequence[tuple[str, str, str]]) -> None:
         """Replace rows with ``(name, unit, description)``; keep ticks/targets by name."""
@@ -279,21 +378,24 @@ class MetricTable(QTableWidget):
             self._set(row, 1, unit, editable=False)
             for check_col, target_col, suffix in self.STATS:
                 checked, target = previous.get(name + suffix, (False, ""))
-                check = QTableWidgetItem()
-                check.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
-                check.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
-                self.setItem(row, check_col, check)
+                self.setItem(row, check_col, _check_item(checked))
                 self._set(row, target_col, target, editable=True)
             self._set(row, 6, description, editable=False)
             self.item(row, 6).setToolTip(description)
         self.blockSignals(False)
+        for row in range(self.rowCount()):
+            self._lock_targets(row)
 
     def _set(self, row: int, col: int, text: str, editable: bool) -> None:
-        item = QTableWidgetItem(text)
-        flags = Qt.ItemFlag.ItemIsEnabled
         if editable:
-            flags |= Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsSelectable
-        item.setFlags(flags)
+            item = QTableWidgetItem(text)
+            item.setFlags(
+                Qt.ItemFlag.ItemIsEnabled
+                | Qt.ItemFlag.ItemIsEditable
+                | Qt.ItemFlag.ItemIsSelectable
+            )
+        else:
+            item = _readonly_item(text)
         self.setItem(row, col, item)
 
     def state(self) -> dict[str, tuple[bool, str]]:
@@ -338,6 +440,8 @@ class MetricTable(QTableWidget):
             self.item(row, col[0]).setCheckState(Qt.CheckState.Checked)
             self.item(row, col[1]).setText(_fmt(metric.target))
         self.blockSignals(False)
+        for row in range(self.rowCount()):
+            self._lock_targets(row)
         return missing
 
     def checked_count(self) -> int:
@@ -426,8 +530,9 @@ class MetricTestDialog(QDialog):
 class ArcadeSetupWindow(QMainWindow):
     """Three screens: template & parameters, target metrics, run settings & export."""
 
-    DEFAULT_WINDOW_SIZE = (1280, 880)
-    PARAM_COLUMNS = ("Perturb", "Parameter", "Owner", "XML value", "Min", "Max", "XML id = value")
+    DEFAULT_WINDOW_SIZE = (980, 760)
+    PARAM_COLUMNS = ("Perturb", "Parameter", "Template value", "Min", "Max")
+    MIN_COL, MAX_COL = 3, 4
 
     def __init__(self) -> None:
         super().__init__()
@@ -437,6 +542,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.custom_file: Optional[Path] = None
         self.custom_error: Optional[str] = None
         self.analysis_code: list[Path] = []
+        self.recent_dirs: list[Path] = []  # folders picked in file dialogs, latest first
         self.hidden_hyper = Hyperparameters()  # keeps fields the form does not show
         self.test_worker: Optional[CustomMetricTestWorker] = None
         self.last_export: Optional[Path] = None
@@ -454,13 +560,15 @@ class ArcadeSetupWindow(QMainWindow):
         screen = QGuiApplication.primaryScreen()
         if screen is not None:
             avail = screen.availableGeometry()
-            target_w = max(960, min(target_w, avail.width() - 40))
-            target_h = max(760, min(target_h, avail.height() - 80))
+            target_w = max(860, min(target_w, avail.width() - 40))
+            target_h = max(640, min(target_h, avail.height() - 80))
         self.resize(target_w, target_h)
         self.setStyleSheet("""
             QMainWindow { background: #e6e6e6; }
+            QMenuBar { background: #f7f7f7; border-top: 1px solid #9a9a9a;
+                       border-bottom: 1px solid #b5b5b5; }
             QGroupBox { background: #f4f4f4; border: 1px solid #858585; margin-top: 10px;
-                        font-weight: bold; padding: 8px; }
+                        font-weight: bold; padding: 4px 8px; }
             QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 4px; }
             QGroupBox QLabel, QGroupBox QCheckBox { font-weight: normal; }
             QGroupBox QTableWidget, QGroupBox QListWidget, QGroupBox QPlainTextEdit,
@@ -582,15 +690,12 @@ class ArcadeSetupWindow(QMainWindow):
     def _build_screen1(self) -> QWidget:
         root, layout = self._content(
             STAGE_NAMES[0],
-            "Pick an ARCADE XML template. Every numeric parameter in it is listed below; tick "
-            "the ones to perturb and set their uniform prior. Unticked parameters stay at the "
-            f"template value. {REQUIRED_NOTE}",
+            "Pick the ARCADE template and JAR, then tick the parameters to perturb and set "
+            f"their Min/Max. {REQUIRED_NOTE}",
         )
-        top = QHBoxLayout()
-        top.addWidget(self._build_input_box(), 5)
-        top.addWidget(self._build_summary_box(), 3)
-        top.addWidget(self._build_sim_box(), 4)
-        layout.addLayout(top)
+        layout.addWidget(self._build_input_box())
+        layout.addWidget(self._build_summary_box())
+        layout.addWidget(self._build_sim_box())
         layout.addWidget(self._build_param_box(), 1)
         return root
 
@@ -607,25 +712,24 @@ class ArcadeSetupWindow(QMainWindow):
         self.jar_edit = self._path_row(grid, 1, "ARCADE JAR *", self.choose_jar)
         self.jar_edit.setPlaceholderText("path to the ARCADE JAR on this computer")
         self.jar_edit.textChanged.connect(self.refresh_validation)
-        open_run = QPushButton("Open existing run_spec.json…")
-        open_run.clicked.connect(self.choose_run_spec)
-        grid.addWidget(open_run, 2, 0, 1, 3)
-        grid.setRowStretch(3, 1)
         return box
 
-    def _build_summary_box(self) -> QGroupBox:
-        box = QGroupBox("Template summary")
-        column = QVBoxLayout(box)
+    def _build_summary_box(self) -> CollapsibleSection:
+        self.summary_section = CollapsibleSection("Template contents", tag="read-only")
+        self.summary_section.set_summary("no template loaded")
+        column = QVBoxLayout(self.summary_section.body)
+        column.setContentsMargins(8, 0, 8, 4)
         self.summary_label = QLabel("No template loaded.")
         self.summary_label.setWordWrap(True)
-        self.summary_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         self.summary_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        column.addWidget(self.summary_label, 1)
-        return box
+        column.addWidget(self.summary_label)
+        return self.summary_section
 
-    def _build_sim_box(self) -> QGroupBox:
-        box = QGroupBox("ARCADE simulation settings (optional: read from the template)")
-        grid = QGridLayout(box)
+    def _build_sim_box(self) -> CollapsibleSection:
+        self.sim_section = CollapsibleSection("ARCADE simulation settings")
+        self.sim_section.setToolTip("Read from the template; change them here if needed.")
+        grid = QGridLayout(self.sim_section.body)
+        grid.setContentsMargins(8, 0, 8, 4)
         self.seeds_spin = QSpinBox()
         self.seeds_spin.setRange(1, 10000)
         self.seeds_spin.setValue(10)
@@ -654,18 +758,18 @@ class ArcadeSetupWindow(QMainWindow):
             if extra is not None:
                 grid.addWidget(extra, row, 2)
             widget.valueChanged.connect(self._update_sim_labels)
-        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
         self.sim_status = QLabel()
         self.sim_status.setWordWrap(True)
-        grid.addWidget(self.sim_status, len(rows), 0, 1, 3)
-        return box
+        grid.addWidget(self.sim_status, len(rows), 0, 1, 4)
+        return self.sim_section
 
     def _build_param_box(self) -> QGroupBox:
         self.param_box = QGroupBox(self._param_box_title(0))
         column = QVBoxLayout(self.param_box)
         tools = QHBoxLayout()
         self.filter_edit = QLineEdit()
-        self.filter_edit.setPlaceholderText("Filter by parameter or owner…")
+        self.filter_edit.setPlaceholderText("Filter parameters…")
         self.filter_edit.textChanged.connect(self._apply_filter)
         tools.addWidget(QLabel("Filter:"))
         tools.addWidget(self.filter_edit, 1)
@@ -685,20 +789,29 @@ class ArcadeSetupWindow(QMainWindow):
         self.param_table.setHorizontalHeaderLabels(self.PARAM_COLUMNS)
         self.param_table.verticalHeader().setVisible(False)
         self.param_table.verticalHeader().setDefaultSectionSize(24)  # one line per row
-        self.param_table.setAlternatingRowColors(True)
         self.param_table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.param_table.setItemDelegate(NoFocusDelegate(self.param_table))
+        self.param_table.setItemDelegateForColumn(0, CenteredCheckDelegate(self.param_table))
         self.param_table.setMinimumHeight(240)
         header = self.param_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        for col in (4, 5):
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for col in (2, self.MIN_COL, self.MAX_COL):
             header.setSectionResizeMode(col, QHeaderView.ResizeMode.Interactive)
-            self.param_table.setColumnWidth(col, 130)
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+            self.param_table.setColumnWidth(col, 110)
+        # A click on a column title sorts by it (again: reverse). Not setSortingEnabled:
+        # that would re-sort, and move the row, while Min or Max is being edited.
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        header.setSortIndicator(1, Qt.SortOrder.AscendingOrder)
+        header.sectionClicked.connect(self._sort_params)
         self.param_table.itemChanged.connect(self._on_param_item_changed)
+        self.param_table.cellClicked.connect(self._on_param_cell_clicked)
         column.addWidget(self.param_table, 1)
         note = QLabel(
-            "Min/Max define a uniform prior; defaults are 0.5x–1.5x of the XML value "
-            "(fractions capped at 1). Hover a row for its XML id and raw value."
+            "White cells can be edited. Tick a row to perturb it and unlock its Min/Max, a "
+            "uniform prior (by default 0.5x–1.5x the template value). Click a column title "
+            "to sort; hover a row to see where it is in the XML."
         )
         note.setWordWrap(True)
         column.addWidget(note)
@@ -710,6 +823,11 @@ class ArcadeSetupWindow(QMainWindow):
         self.interval_ticks.setText(f"= {sim.interval} ticks")
         problems = self._sim_problems(sim)
         warnings = constraints.simulation_warnings(sim)
+        self.sim_section.set_summary(
+            f"{sim.seeds} seeds · {sim.ticks / TICKS_PER_DAY:g} days · snapshots every "
+            f"{sim.interval / TICKS_PER_DAY:g} days · radius {sim.radius}, margin {sim.margin}"
+        )
+        self.sim_section.set_problem(bool(problems))
         if problems:
             self.sim_status.setStyleSheet("color: #b00020;")
             self.sim_status.setText(" ".join(problems))
@@ -758,16 +876,69 @@ class ArcadeSetupWindow(QMainWindow):
         """Start folder for every file dialog: the repository root."""
         return str(_repo_root())
 
+    def _sidebar_dirs(self) -> list[Path]:
+        """Shortcuts beside every file dialog: the repository, home, then recent folders."""
+        out: list[Path] = []
+        for path in [_repo_root(), Path.home(), *self.recent_dirs]:
+            if path.is_dir() and path not in out:
+                out.append(path)
+        return out[:8]
+
+    def _file_dialog(
+        self,
+        caption: str,
+        name_filter: str = "",
+        mode: QFileDialog.FileMode = QFileDialog.FileMode.ExistingFile,
+        save_name: Optional[str] = None,
+    ) -> list[str]:
+        """Run a file dialog at the repository root, with the folder shortcuts beside it.
+
+        One click on a shortcut changes folder, without the 'Look in' list (whose popup
+        is slow to close under WSLg).
+        """
+        dialog = QFileDialog(self, caption, self._dialog_dir(), name_filter)
+        dialog.setFileMode(mode)
+        if mode == QFileDialog.FileMode.Directory:
+            dialog.setOption(QFileDialog.Option.ShowDirsOnly, True)
+        if save_name is not None:
+            dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+            dialog.selectFile(save_name)
+        dialog.setSidebarUrls([QUrl.fromLocalFile(str(p)) for p in self._sidebar_dirs()])
+        splitter = dialog.findChild(QSplitter, "splitter")
+        if splitter is not None:  # Qt's own dialog: room for the shortcut names and dates
+            dialog.resize(max(dialog.width(), 780), max(dialog.height(), 460))
+            splitter.setSizes([170, 600])
+        accepted = dialog.exec() == QDialog.DialogCode.Accepted
+        paths = dialog.selectedFiles() if accepted else []
+        dialog.deleteLater()
+        for path in paths:
+            folder = Path(path) if mode == QFileDialog.FileMode.Directory else Path(path).parent
+            self.recent_dirs = [folder] + [d for d in self.recent_dirs if d != folder]
+        return paths
+
+    def _ask_file(self, caption: str, name_filter: str) -> str:
+        return next(iter(self._file_dialog(caption, name_filter)), "")
+
+    def _ask_files(self, caption: str, name_filter: str) -> list[str]:
+        return self._file_dialog(caption, name_filter, QFileDialog.FileMode.ExistingFiles)
+
+    def _ask_directory(self, caption: str) -> str:
+        return next(iter(self._file_dialog(caption, mode=QFileDialog.FileMode.Directory)), "")
+
+    def _ask_save_file(self, caption: str, name: str, name_filter: str) -> str:
+        paths = self._file_dialog(
+            caption, name_filter, QFileDialog.FileMode.AnyFile, save_name=name
+        )
+        return next(iter(paths), "")
+
     # --------------------------------------------------- screen 1: parameters
     def choose_template(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "ARCADE XML template", self._dialog_dir(), XML_FILTER
-        )
+        path = self._ask_file("ARCADE XML template", XML_FILTER)
         if path:
             self.load_template(Path(path))
 
     def choose_jar(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "ARCADE JAR", self._dialog_dir(), JAR_FILTER)
+        path = self._ask_file("ARCADE JAR", JAR_FILTER)
         if path:
             self.jar_edit.setText(path)
 
@@ -810,9 +981,13 @@ class ArcadeSetupWindow(QMainWindow):
             "action": "Actions",
         }
         lines = [f"<b>{path.name}</b>"]
+        counts = []
         for tag, label in names.items():
             if tag in owners:
                 lines.append(f"{label} ({len(owners[tag])}): {', '.join(owners[tag])}")
+                n = len(owners[tag])
+                counts.append(f"{n} {label.lower() if n != 1 else label.lower()[:-1]}")
+        self.summary_section.set_summary(f"{path.name}: " + " · ".join(counts))
         lines.append(f"Seeds: {sim.seeds} ({sim.seed_start}–{sim.seed_start + sim.seeds - 1})")
         days = sim.ticks / TICKS_PER_DAY
         lines.append(
@@ -834,34 +1009,46 @@ class ArcadeSetupWindow(QMainWindow):
                 low, high = xml_template.default_range(dp.xml_value, dp.ref)
             except Exception:
                 low, high = _fallback_range(dp.xml_value)
-            tip = f"{dp.ref.key}\nXML value: {dp.raw_value}"
-            check = QTableWidgetItem()
-            check.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
-            check.setCheckState(Qt.CheckState.Unchecked)
-            table.setItem(row, 0, check)
-            for col, text, editable in (
-                (1, dp.label, False),
-                (2, _owner_text(dp.ref), False),
-                (3, _fmt(dp.xml_value), False),
-                (4, _fmt(low), True),
-                (5, _fmt(high), True),
-                (6, f"{dp.ref.param_id} = {dp.raw_value}", False),
-            ):
-                item = QTableWidgetItem(text)
-                flags = Qt.ItemFlag.ItemIsEnabled
-                if editable:
-                    flags |= Qt.ItemFlag.ItemIsEditable | Qt.ItemFlag.ItemIsSelectable
-                item.setFlags(flags)
-                item.setToolTip(tip)
+            tip = f"{_owner_text(dp.ref)}\n{dp.ref.key}\nIn the XML: {dp.ref.param_id} = {dp.raw_value}"
+            table.setItem(row, 0, _check_item(False))
+            table.setItem(row, 1, _readonly_item(dp.label))
+            table.setItem(row, 2, _readonly_item(_fmt(dp.xml_value)))
+            table.item(row, 2).setData(Qt.ItemDataRole.ForegroundRole, LOCKED_FG)
+            for col, text in ((self.MIN_COL, _fmt(low)), (self.MAX_COL, _fmt(high))):
+                item = SortItem(text)
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled)
                 table.setItem(row, col, item)
+            for col in range(table.columnCount()):
+                table.item(row, col).setToolTip(tip)
+            table.item(row, 1).setData(INDEX_ROLE, row)
+        header = table.horizontalHeader()
+        table.sortItems(header.sortIndicatorSection(), header.sortIndicatorOrder())
+        table.blockSignals(False)
+        for row in range(table.rowCount()):
+            self._mark_range(row)
         table.blockSignals(False)
         self.param_box.setTitle(self._param_box_title(len(self.detected)))
         self._apply_filter()
         self._refresh_param_count()
 
+    def _param_rows(self) -> list[tuple[int, DetectedParam]]:
+        """``(table row, detected parameter)`` pairs; rows move when the table is sorted."""
+        table = self.param_table
+        return [
+            (row, self.detected[table.item(row, 1).data(INDEX_ROLE)])
+            for row in range(table.rowCount())
+        ]
+
+    def _sort_params(self, col: int) -> None:
+        header = self.param_table.horizontalHeader()
+        self.param_table.blockSignals(True)
+        self.param_table.sortItems(col, header.sortIndicatorOrder())
+        self.param_table.blockSignals(False)
+        self._apply_filter()
+
     def _apply_filter(self) -> None:
         needle = self.filter_edit.text().strip().lower()
-        for row, dp in enumerate(self.detected):
+        for row, dp in self._param_rows():
             haystack = f"{dp.label} {dp.ref.key} {_owner_text(dp.ref)}".lower()
             self.param_table.setRowHidden(row, bool(needle) and needle not in haystack)
 
@@ -872,21 +1059,31 @@ class ArcadeSetupWindow(QMainWindow):
             if not self.param_table.isRowHidden(row):
                 self.param_table.item(row, 0).setCheckState(state)
         self.param_table.blockSignals(False)
+        for row in range(self.param_table.rowCount()):
+            self._mark_range(row)
         self._refresh_param_count()
+
+    def _on_param_cell_clicked(self, row: int, col: int) -> None:
+        if col == 0:
+            _toggle_check(self.param_table.item(row, 0))
 
     def _on_param_item_changed(self, item: QTableWidgetItem) -> None:
-        if item.column() in (4, 5):
+        if item.column() in (0, self.MIN_COL, self.MAX_COL):
             self._mark_range(item.row())
         self._refresh_param_count()
+        self.refresh_validation()
 
     def _mark_range(self, row: int) -> bool:
-        low = _parse_float(self.param_table.item(row, 4).text())
-        high = _parse_float(self.param_table.item(row, 5).text())
+        """Lock Min/Max unless the row is ticked; mark them red when Min >= Max."""
+        low = _parse_float(self.param_table.item(row, self.MIN_COL).text())
+        high = _parse_float(self.param_table.item(row, self.MAX_COL).text())
         ok = low is not None and high is not None and low < high
+        checked = self._is_checked(row)
         self.param_table.blockSignals(True)
-        for col in (4, 5):
+        for col in (self.MIN_COL, self.MAX_COL):
             item = self.param_table.item(row, col)
             item.setData(Qt.ItemDataRole.BackgroundRole, None if ok else INVALID_BG)
+            _set_unlocked(item, checked)
         self.param_table.blockSignals(False)
         return ok
 
@@ -900,11 +1097,14 @@ class ArcadeSetupWindow(QMainWindow):
     def selected_parameters(self) -> tuple[list[ParameterSpec], list[str]]:
         params: list[ParameterSpec] = []
         problems: list[str] = []
-        for row, dp in enumerate(self.detected):
+        rows = sorted(
+            self._param_rows(), key=lambda pair: self.param_table.item(pair[0], 1).data(INDEX_ROLE)
+        )
+        for row, dp in rows:  # in alphabetical order, whatever the table's sort
             if not self._is_checked(row):
                 continue
-            low = _parse_float(self.param_table.item(row, 4).text())
-            high = _parse_float(self.param_table.item(row, 5).text())
+            low = _parse_float(self.param_table.item(row, self.MIN_COL).text())
+            high = _parse_float(self.param_table.item(row, self.MAX_COL).text())
             if low is None or high is None:
                 problems.append(f"{dp.label}: Min and Max must be numbers.")
                 continue
@@ -913,7 +1113,7 @@ class ArcadeSetupWindow(QMainWindow):
 
     def apply_parameters(self, params: Sequence[ParameterSpec]) -> list[str]:
         """Tick and set ranges for ``params``; return labels absent from the template."""
-        rows = {dp.ref.key: row for row, dp in enumerate(self.detected)}
+        rows = {dp.ref.key: row for row, dp in self._param_rows()}
         self.param_table.blockSignals(True)
         for row in range(self.param_table.rowCount()):
             self.param_table.item(row, 0).setCheckState(Qt.CheckState.Unchecked)
@@ -924,8 +1124,8 @@ class ArcadeSetupWindow(QMainWindow):
                 missing.append(p.label)
                 continue
             self.param_table.item(row, 0).setCheckState(Qt.CheckState.Checked)
-            self.param_table.item(row, 4).setText(_fmt(p.min))
-            self.param_table.item(row, 5).setText(_fmt(p.max))
+            self.param_table.item(row, self.MIN_COL).setText(_fmt(p.min))
+            self.param_table.item(row, self.MAX_COL).setText(_fmt(p.max))
         self.param_table.blockSignals(False)
         for row in range(self.param_table.rowCount()):
             self._mark_range(row)
@@ -936,29 +1136,34 @@ class ArcadeSetupWindow(QMainWindow):
     def _build_screen2(self) -> QWidget:
         root, layout = self._content(
             STAGE_NAMES[1],
-            "Choose the metrics the calibration matches and their target values. Every metric "
-            "is summarized per particle by its median across seeds and its SD across seeds "
-            f"(the _std column); tick the statistics to match. {REQUIRED_NOTE}",
+            "Tick the statistics the calibration should match (each metric's median or SD "
+            f"across seeds) and enter their targets. {REQUIRED_NOTE}",
         )
         builtin_box = QGroupBox("Built-in metrics: tick at least one and enter its target *")
         builtin_layout = QVBoxLayout(builtin_box)
         self.builtin_table = MetricTable()
-        self.builtin_table.setMinimumHeight(200)
+        self.builtin_table.setWordWrap(False)  # one line per metric; hover for the rest
         self.builtin_table.itemChanged.connect(self._refresh_metric_count)
         builtin_layout.addWidget(self.builtin_table)
-        layout.addWidget(builtin_box, 1)
+        layout.addWidget(builtin_box)
 
-        custom_box = QGroupBox("Custom metrics (optional)")
-        custom_layout = QVBoxLayout(custom_box)
+        self.custom_section = CollapsibleSection("Custom metrics")
+        self.custom_section.set_summary("none")
+        custom_layout = QVBoxLayout(self.custom_section.body)
+        custom_layout.setContentsMargins(8, 0, 8, 4)
+        help_label = QLabel(CUSTOM_HELP_SHORT)
+        help_label.setToolTip(CUSTOM_HELP)
+        help_label.setStyleSheet("color: #555;")
+        custom_layout.addWidget(help_label)
         file_row = QHBoxLayout()
         file_row.addWidget(QLabel("Custom metrics file"))
         self.custom_edit = QLineEdit()
         self.custom_edit.setReadOnly(True)
-        self.custom_edit.setPlaceholderText("optional — a .py file with one function per metric")
+        self.custom_edit.setPlaceholderText("a .py file with one function per metric")
         file_row.addWidget(self.custom_edit, 1)
         for text, handler in (
             ("Browse…", self.choose_custom_file),
-            ("New from template…", self.new_custom_file),
+            ("New file with examples…", self.new_custom_file),
             ("Reload", self.reload_custom_file),
             ("Clear", self.clear_custom_file),
         ):
@@ -972,7 +1177,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.code_edit = QLineEdit()
         self.code_edit.setReadOnly(True)
         self.code_edit.setPlaceholderText(
-            "optional — your own .py files or package folders that the custom metrics import"
+            "your own .py files or package folders that the custom metrics import"
         )
         code_row.addWidget(self.code_edit, 1)
         for text, handler in (
@@ -985,9 +1190,6 @@ class ArcadeSetupWindow(QMainWindow):
             button.clicked.connect(handler)
             code_row.addWidget(button)
         custom_layout.addLayout(code_row)
-        help_label = QLabel(CUSTOM_HELP)
-        help_label.setWordWrap(True)
-        custom_layout.addWidget(help_label)
         self.custom_status = QLabel("No custom metrics file.")
         self.custom_status.setWordWrap(True)
         custom_layout.addWidget(self.custom_status)
@@ -1006,10 +1208,11 @@ class ArcadeSetupWindow(QMainWindow):
         test_row.addWidget(self.test_button)
         self.test_status = QLabel()
         test_row.addWidget(self.test_status, 1)
-        self.metric_count_label = QLabel()
-        test_row.addWidget(self.metric_count_label)
         custom_layout.addLayout(test_row)
-        layout.addWidget(custom_box)
+        layout.addWidget(self.custom_section)
+        self.metric_count_label = QLabel()
+        layout.addWidget(self.metric_count_label)
+        layout.addStretch(1)
         return root
 
     def _load_builtin_metrics(self) -> None:
@@ -1018,7 +1221,15 @@ class ArcadeSetupWindow(QMainWindow):
         except Exception as exc:
             infos = []
             self.statusBar().showMessage(f"Built-in metrics unavailable: {exc!r}")
-        self.builtin_table.set_metrics([(m.name, m.unit, m.description) for m in infos])
+        table = self.builtin_table
+        table.set_metrics([(m.name, m.unit, m.description) for m in infos])
+        table.resizeRowsToContents()
+        # As tall as its rows (no empty space below); scrolls only on a small screen.
+        table.setFixedHeight(
+            table.horizontalHeader().sizeHint().height()
+            + table.verticalHeader().length()
+            + 2 * table.frameWidth()
+        )
         self._refresh_metric_count()
 
     def _refresh_metric_count(self, *_args) -> None:
@@ -1026,19 +1237,12 @@ class ArcadeSetupWindow(QMainWindow):
         self.metric_count_label.setText(f"{n} target statistics selected in total")
 
     def choose_custom_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Custom metrics file", self._dialog_dir(), PY_FILTER
-        )
+        path = self._ask_file("Custom metrics file", PY_FILTER)
         if path:
             self.load_custom_file(Path(path))
 
     def new_custom_file(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(
-            self,
-            "New custom metrics file",
-            str(Path(self._dialog_dir()) / "custom_metrics.py"),
-            PY_FILTER,
-        )
+        path = self._ask_save_file("New custom metrics file", "custom_metrics.py", PY_FILTER)
         if not path:
             return
         try:
@@ -1066,18 +1270,15 @@ class ArcadeSetupWindow(QMainWindow):
         self.custom_edit.clear()
         self.custom_table.set_metrics([])
         self.custom_status.setText("No custom metrics file.")
+        self.custom_section.set_summary("none")
         self._refresh_metric_count()
 
     def add_code_file(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(
-            self, "Analysis code (.py files)", self._dialog_dir(), PY_FILTER
-        )
+        paths = self._ask_files("Analysis code (.py files)", PY_FILTER)
         self.set_analysis_code(self.analysis_code + [Path(p) for p in paths])
 
     def add_code_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(
-            self, "Analysis code (a package folder)", self._dialog_dir()
-        )
+        folder = self._ask_directory("Analysis code (a package folder)")
         if folder:
             self.set_analysis_code(self.analysis_code + [Path(folder)])
 
@@ -1111,6 +1312,7 @@ class ArcadeSetupWindow(QMainWindow):
             self.custom_error = str(exc)
             self.custom_status.setStyleSheet("color: #b00020;")
             self.custom_status.setText(f"Cannot load {path.name}: {exc}")
+            self.custom_section.set_summary(f"{path.name} does not load")
             self.custom_table.set_metrics([])
             self._refresh_metric_count()
             return False
@@ -1124,6 +1326,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.custom_status.setText(
             f"{len(rows)} metric function(s) in {path.name}: {', '.join(functions)}"
         )
+        self.custom_section.set_summary(f"{len(rows)} function(s) in {path.name}")
         self._refresh_metric_count()
         return True
 
@@ -1131,9 +1334,7 @@ class ArcadeSetupWindow(QMainWindow):
         if self.custom_file is None or self.custom_error:
             self._error("No usable custom metrics", "Load a custom metrics file first.")
             return
-        folder = QFileDialog.getExistingDirectory(
-            self, "ARCADE particle output folder", self._dialog_dir()
-        )
+        folder = self._ask_directory("ARCADE particle output folder")
         if folder:
             self.start_metric_test(Path(folder))
 
@@ -1163,78 +1364,131 @@ class ArcadeSetupWindow(QMainWindow):
     def _build_screen3(self) -> QWidget:
         root, layout = self._content(
             STAGE_NAMES[2],
-            "Set how DED searches over parameter sets (Screen 1 set how ARCADE simulates one) "
-            f"and where to write the run directory. {REQUIRED_NOTE}",
+            f"Choose where to write the run directory and where it runs. {REQUIRED_NOTE}",
         )
-        check_box = QGroupBox("Validation")
-        check_layout = QVBoxLayout(check_box)
-        self.validation_list = QListWidget()
-        self.validation_list.setWordWrap(True)
-        self.validation_list.setMinimumHeight(60)
-        self.validation_list.setMaximumHeight(80)
-        check_layout.addWidget(self.validation_list)
-
-        top = QHBoxLayout()
-        left = QVBoxLayout()
-        left.addWidget(self._build_hyper_box())
-        left.addWidget(check_box, 1)
-        top.addLayout(left, 1)
-        right = QVBoxLayout()
-        right.addWidget(self._build_output_box())
-        right.addWidget(self._build_cluster_box())
-        top.addLayout(right, 2)
-        layout.addLayout(top)
-
-        export_box = QGroupBox("Export and run")
-        export_layout = QVBoxLayout(export_box)
-        action_row = QHBoxLayout()
-        recheck = QPushButton("Re-check")
-        recheck.clicked.connect(self.refresh_validation)
-        action_row.addWidget(recheck)
-        open_run = QPushButton("Open existing run_spec.json…")
-        open_run.clicked.connect(self.choose_run_spec)
-        action_row.addWidget(open_run)
-        action_row.addStretch(1)
-        self.dry_run_button = QPushButton("Dry run")
-        self.dry_run_button.setToolTip(
-            "Check the exported run directory (Java, JAR, template, metrics) and show the "
-            "plan, as run.sh --dry-run does. Export first."
-        )
-        self.dry_run_button.setEnabled(False)
-        self.dry_run_button.clicked.connect(self.dry_run)
-        action_row.addWidget(self.dry_run_button)
-        self.export_button = QPushButton("Export run directory")
-        self.export_button.setStyleSheet(PRIMARY_STYLE)
-        self.export_button.clicked.connect(self.export_run_dir)
-        action_row.addWidget(self.export_button)
-        export_layout.addLayout(action_row)
-        self.export_status = QLabel("Not exported yet. Then run:")
-        self.export_status.setWordWrap(True)
-        export_layout.addWidget(self.export_status)
-        command_row = QHBoxLayout()
-        self.command_edit = QLineEdit()
-        self.command_edit.setReadOnly(True)
-        self.command_edit.setStyleSheet(
-            "QLineEdit { font-family: Menlo, Consolas, monospace; background: #fbfbfb; }"
-        )
-        command_row.addWidget(self.command_edit, 1)
-        copy = QPushButton("Copy")
-        copy.setStyleSheet(SMALL_BUTTON_STYLE)
-        copy.clicked.connect(self._copy_command)
-        command_row.addWidget(copy)
-        export_layout.addLayout(command_row)
-        note = QLabel(CLUSTER_NOTE)
-        note.setWordWrap(True)
-        export_layout.addWidget(note)
-        layout.addWidget(export_box)
+        layout.addWidget(self._build_output_box())
+        layout.addWidget(self._build_cluster_box())
+        layout.addWidget(self._build_resources_section())
+        layout.addWidget(self._build_hyper_box())
+        layout.addWidget(self._build_layout_section())
+        layout.addWidget(self._build_export_box())
         layout.addStretch(1)
+        self._apply_run_mode()
         self._update_command()
         return root
 
-    def _build_hyper_box(self) -> QGroupBox:
-        box = QGroupBox("DED hyperparameters (optional: the paper's defaults)")
-        form = QFormLayout(box)
-        box.setToolTip(DED_NOTE)
+    def _build_output_box(self) -> QGroupBox:
+        box = QGroupBox("Output")
+        grid = QGridLayout(box)
+        grid.setColumnStretch(1, 1)
+        self.run_dir_edit = self._path_row(grid, 0, "Run directory *", self.choose_run_dir)
+        self.run_dir_edit.setPlaceholderText("folder to create, e.g. ~/runs/my_calibration")
+        self.run_dir_edit.setToolTip(
+            "Browse picks the folder to put the run in and suggests a new run name inside "
+            "it; type or paste a path to use it as is."
+        )
+        self.run_dir_edit.textChanged.connect(self._update_command)
+        self.run_dir_edit.textChanged.connect(self.refresh_validation)
+        grid.addWidget(QLabel("Run on"), 1, 0)
+        mode_row = QHBoxLayout()
+        self.run_slurm_radio = QRadioButton("Slurm cluster (e.g. Hyak)")
+        self.run_local_radio = QRadioButton("This computer")
+        self.run_slurm_radio.setChecked(True)
+        mode_row.addWidget(self.run_slurm_radio)
+        mode_row.addWidget(self.run_local_radio)
+        mode_row.addStretch(1)
+        grid.addLayout(mode_row, 1, 1, 1, 2)
+        self.run_slurm_radio.toggled.connect(self._apply_run_mode)
+        return box
+
+    def _build_cluster_box(self) -> QGroupBox:
+        self.cluster_box = QGroupBox("Slurm cluster")
+        self.cluster_box.setToolTip(SLURM_NOTE)
+        form = QFormLayout(self.cluster_box)
+        defaults = ClusterSettings()
+        self.account_edit = QLineEdit(defaults.account)
+        self.account_edit.setPlaceholderText("your Slurm account (on Hyak: hyakalloc)")
+        self.cluster_user_edit = QLineEdit(defaults.user)
+        self.cluster_user_edit.setPlaceholderText(
+            "your folder under /gscratch/<account>/ (where ded_env lives), e.g. your NetID"
+        )
+        self.partition_edit = QLineEdit(defaults.partition)
+        self.partition_edit.setPlaceholderText("e.g. compute (blank: the account's default)")
+        # Prefilled with the README's Hyak setup; follows the Account field until edited.
+        self._auto_env = default_env_setup(defaults.account, defaults.user)
+        self.env_edit = QPlainTextEdit(defaults.env_setup or self._auto_env)
+        self.env_edit.setPlaceholderText(ENV_PLACEHOLDER)
+        self.env_edit.setFixedHeight(58)
+        self.env_edit.setStyleSheet("QPlainTextEdit { font-family: Menlo, Consolas, monospace; }")
+        self.env_edit.setToolTip(ENV_NOTE)
+        self.env_edit.textChanged.connect(self.refresh_validation)
+        self.account_edit.textChanged.connect(self._follow_cluster_fields)
+        self.cluster_user_edit.textChanged.connect(self._follow_cluster_fields)
+        for label, widget in (
+            ("Account *", self.account_edit),
+            ("Cluster folder (/gscratch/<account>/…)", self.cluster_user_edit),
+            ("Partition", self.partition_edit),
+            ("Environment setup (env.sh)", self.env_edit),
+        ):
+            form.addRow(label, widget)
+            if isinstance(widget, QLineEdit):
+                widget.textChanged.connect(self.refresh_validation)
+        return self.cluster_box
+
+    def _build_resources_section(self) -> CollapsibleSection:
+        self.resources_section = CollapsibleSection("Resources")
+        form = QFormLayout(self.resources_section.body)
+        form.setContentsMargins(8, 0, 8, 4)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        self.resources_form = form
+        defaults, hp = ClusterSettings(), Hyperparameters()
+        self.cpu_spin = QSpinBox()
+        self.cpu_spin.setRange(1, 4096)
+        self.cpu_spin.setValue(hp.n_cpu)
+        self.cpu_spin.setToolTip(CPU_NOTE)
+        self.total_cpus_spin = QSpinBox()
+        self.total_cpus_spin.setRange(1, 1_000_000)
+        self.total_cpus_spin.setValue(defaults.total_cpus)
+        self.total_cpus_spin.setToolTip(TOTAL_CPUS_NOTE)
+        self.node_count_label = QLabel()
+        self.node_count_label.setStyleSheet("color: #555;")
+        total_row = QWidget()
+        total_layout = QHBoxLayout(total_row)
+        total_layout.setContentsMargins(0, 0, 0, 0)
+        total_layout.addWidget(self.total_cpus_spin)
+        total_layout.addWidget(self.node_count_label, 1)
+        self.mem_edit = QLineEdit(defaults.mem_per_cpu)
+        self.java_xmx_edit = QLineEdit(DEFAULT_JAVA_XMX or "")
+        self.java_xmx_edit.setPlaceholderText(f"e.g. {EXAMPLE_JAVA_XMX} (blank = JVM default)")
+        self.java_xmx_edit.setToolTip(JAVA_XMX_NOTE)
+        self.task_time_edit = QLineEdit(defaults.task_time)
+        self.job_time_edit = QLineEdit(defaults.job_time)
+        self.cpu_label = QLabel("CPUs per node")
+        form.addRow(self.cpu_label, self.cpu_spin)
+        for label, widget in (
+            ("Total CPUs at once", total_row),
+            ("Memory per CPU", self.mem_edit),
+            ("Java heap per simulation (-Xmx)", self.java_xmx_edit),
+            ("Time limit, one node job", self.task_time_edit),
+            ("Time limit, one-node run (slurm_one_node.sh)", self.job_time_edit),
+        ):
+            form.addRow(label, widget)
+        # Rows that only matter on Slurm (hidden for Run on: This computer).
+        self._slurm_only_rows = (total_row, self.mem_edit, self.task_time_edit, self.job_time_edit)
+        for edit in (self.mem_edit, self.java_xmx_edit, self.task_time_edit, self.job_time_edit):
+            edit.textChanged.connect(self.refresh_validation)
+        for spin in (self.cpu_spin, self.total_cpus_spin):
+            spin.valueChanged.connect(self._update_node_count)
+            spin.valueChanged.connect(self.refresh_validation)
+        self._update_node_count()
+        return self.resources_section
+
+    def _build_hyper_box(self) -> CollapsibleSection:
+        self.hyper_section = CollapsibleSection("DED settings")
+        self.hyper_section.setToolTip(DED_NOTE)
+        form = QFormLayout(self.hyper_section.body)
+        form.setContentsMargins(8, 0, 8, 4)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
         hp = Hyperparameters()
 
         def spin(value: int, low: int, high: int) -> QSpinBox:
@@ -1248,138 +1502,113 @@ class ArcadeSetupWindow(QMainWindow):
         self.generations_spin = spin(hp.n_generations, 1, 1000)
         self.trees_spin = spin(hp.n_trees, 1, 100_000)
         self.leaf_spin = spin(hp.min_samples_leaf, 1, 100_000)
-        self.subsample_spin = QDoubleSpinBox()
-        self.subsample_spin.setRange(0.01, 1.0)
-        self.subsample_spin.setSingleStep(0.05)
-        self.subsample_spin.setDecimals(2)
-        self.subsample_spin.setValue(hp.subsample_ratio)
-        # The pipeline's DRF always subsamples half the particles per tree
-        # (ABCSMCRF._build_rf_model never passes subsample_ratio on), so the
-        # field is shown for transparency but cannot be changed yet.
-        self.subsample_spin.setEnabled(False)
-        self.subsample_spin.setToolTip("Fixed at 0.5 by the current DRF implementation.")
         self.random_state_spin = spin(hp.random_state, 0, 2**31 - 1)
-        self.cpu_spin = spin(hp.n_cpu, 1, 4096)
-        self.rf_combo = QComboBox()
-        # The RF (per-parameter regressor) branch of ABCSMCRF is not usable for
-        # ARCADE runs yet; the runner rejects it, so only DRF is offered.
-        self.rf_combo.addItems(["DRF"])
-        self.rf_combo.setEnabled(False)
-        self.rf_combo.setToolTip("Distributional random forest, as in the paper.")
+        # subsample_ratio and the forest type are fixed by the current DRF implementation
+        # (see Hyperparameters); they are kept in hidden_hyper, not shown.
         for label, widget in (
             ("Particles per generation", self.particles_spin),
             ("Generations", self.generations_spin),
             ("Trees (n_trees)", self.trees_spin),
             ("min_samples_leaf", self.leaf_spin),
-            ("subsample_ratio", self.subsample_spin),
             ("random_state", self.random_state_spin),
-            ("CPUs per node (n_cpu)", self.cpu_spin),
-            ("Random-forest type", self.rf_combo),
         ):
             form.addRow(label, widget)
         defaults_note = QLabel(DED_DEFAULTS_NOTE)
         defaults_note.setWordWrap(True)
         defaults_note.setStyleSheet("color: #555;")
         form.addRow(defaults_note)
-        return box
+        return self.hyper_section
 
-    def _build_output_box(self) -> QGroupBox:
-        box = QGroupBox("Output")
-        grid = QGridLayout(box)
+    def _build_layout_section(self) -> CollapsibleSection:
+        self.layout_section = CollapsibleSection("Run directory contents")
+        self.layout_section.setToolTip(
+            "Export writes run_spec.json, template.xml, the JAR (if copied), custom_metrics.py "
+            "and your analysis code (if used), run.sh, env.sh, the Slurm scripts and "
+            "README.txt. The run fills the two subfolders."
+        )
+        grid = QGridLayout(self.layout_section.body)
+        grid.setContentsMargins(8, 0, 8, 4)
         grid.setColumnStretch(1, 1)
-        self.run_dir_edit = self._path_row(grid, 0, "Run directory *", self.choose_run_dir)
-        self.run_dir_edit.setPlaceholderText("folder to create, e.g. ~/runs/my_calibration")
-        self.run_dir_edit.textChanged.connect(self._update_command)
-        self.run_dir_edit.textChanged.connect(self.refresh_validation)
         paths = RunPaths()
         self.input_dir_edit = QLineEdit(paths.input_dir)
         self.output_dir_edit = QLineEdit(paths.output_dir)
         for row, (label, edit) in enumerate(
             (
-                ("ARCADE input subfolder (optional)", self.input_dir_edit),
-                ("ARCADE output subfolder (optional)", self.output_dir_edit),
-            ),
-            start=1,
+                ("ARCADE input subfolder", self.input_dir_edit),
+                ("ARCADE output subfolder", self.output_dir_edit),
+            )
         ):
             grid.addWidget(QLabel(label), row, 0)
-            grid.addWidget(edit, row, 1, 1, 2)
+            grid.addWidget(edit, row, 1)
             edit.textChanged.connect(self.refresh_validation)
         self.copy_jar_check = QCheckBox(
             "Copy the ARCADE JAR into the run directory (needed to run it on another computer)"
         )
         self.copy_jar_check.setChecked(True)
         self.copy_jar_check.toggled.connect(self.refresh_validation)
-        grid.addWidget(self.copy_jar_check, 3, 0, 1, 3)
-        layout_note = QLabel(
-            "Export writes run_spec.json, template.xml, the JAR (if copied), custom_metrics.py "
-            "and your analysis code (if used), run.sh, env.sh, slurm_run.sh, slurm_array.sh, "
-            "slurm_one_node.sh and README.txt; copy the "
-            "whole folder to the cluster. The run fills the two subfolders."
-        )
-        layout_note.setWordWrap(True)
-        grid.addWidget(layout_note, 4, 0, 1, 3)
-        grid.setRowStretch(5, 1)
-        return box
+        grid.addWidget(self.copy_jar_check, 2, 0, 1, 2)
+        return self.layout_section
 
-    def _build_cluster_box(self) -> QGroupBox:
-        box = QGroupBox("Slurm cluster (optional)")
-        form = QFormLayout(box)
-        note = QLabel(SLURM_NOTE)
-        note.setWordWrap(True)
-        form.addRow(note)
-        defaults = ClusterSettings()
-        self.account_edit = QLineEdit(defaults.account)
-        self.account_edit.setPlaceholderText("your Slurm account (on Hyak: hyakalloc)")
-        self.cluster_user_edit = QLineEdit(defaults.user)
-        self.cluster_user_edit.setPlaceholderText(
-            "your folder under /gscratch/<account>/ (where ded_env lives), e.g. your NetID"
+    def _build_export_box(self) -> QGroupBox:
+        export_box = QGroupBox("Check and export")
+        export_layout = QVBoxLayout(export_box)
+        self.validation_list = QListWidget()
+        self.validation_list.setWordWrap(True)
+        export_layout.addWidget(self.validation_list)
+        action_row = QHBoxLayout()
+        self.export_status = QLabel("Not exported yet.")
+        self.export_status.setWordWrap(True)
+        action_row.addWidget(self.export_status, 1)
+        self.dry_run_button = QPushButton("Dry run")
+        self.dry_run_button.setToolTip(
+            "Check the exported run directory (Java, JAR, template, metrics) and show the "
+            "plan, as run.sh --dry-run does. Export first."
         )
-        self.partition_edit = QLineEdit(defaults.partition)
-        self.partition_edit.setPlaceholderText("e.g. compute")
-        self.total_cpus_spin = QSpinBox()
-        self.total_cpus_spin.setRange(1, 1_000_000)
-        self.total_cpus_spin.setValue(defaults.total_cpus)
-        self.total_cpus_spin.setToolTip(TOTAL_CPUS_NOTE)
-        self.total_cpus_spin.valueChanged.connect(self._update_node_count)
-        self.total_cpus_spin.valueChanged.connect(self.refresh_validation)
-        self.cpu_spin.valueChanged.connect(self._update_node_count)
-        self.node_count_label = QLabel()
-        self.node_count_label.setStyleSheet("color: #555;")
-        total_row = QHBoxLayout()
-        total_row.addWidget(self.total_cpus_spin)
-        total_row.addWidget(self.node_count_label, 1)
-        self.job_time_edit = QLineEdit(defaults.job_time)
-        self.task_time_edit = QLineEdit(defaults.task_time)
-        self.mem_edit = QLineEdit(defaults.mem_per_cpu)
-        self.java_xmx_edit = QLineEdit(DEFAULT_JAVA_XMX or "")
-        self.java_xmx_edit.setPlaceholderText(f"e.g. {EXAMPLE_JAVA_XMX} (blank = JVM default)")
-        self.java_xmx_edit.setToolTip(JAVA_XMX_NOTE)
-        # Prefilled with the README's Hyak setup; follows the Account field until edited.
-        self._auto_env = default_env_setup(defaults.account, defaults.user)
-        self.env_edit = QPlainTextEdit(defaults.env_setup or self._auto_env)
-        self.env_edit.setPlaceholderText(ENV_PLACEHOLDER)
-        self.env_edit.setFixedHeight(64)
-        self.env_edit.setStyleSheet("QPlainTextEdit { font-family: Menlo, Consolas, monospace; }")
-        self.env_edit.setToolTip(ENV_NOTE)
-        self.env_edit.textChanged.connect(self.refresh_validation)
-        self.account_edit.textChanged.connect(self._follow_cluster_fields)
-        self.cluster_user_edit.textChanged.connect(self._follow_cluster_fields)
-        for label, widget in (
-            ("Account", self.account_edit),
-            ("Cluster folder (/gscratch/<account>/…)", self.cluster_user_edit),
-            ("Partition", self.partition_edit),
-            ("Total CPUs at once", total_row),
-            ("Time limit, one node job", self.task_time_edit),
-            ("Time limit, one-node run (slurm_one_node.sh)", self.job_time_edit),
-            ("Memory per CPU", self.mem_edit),
-            ("Java heap per simulation (-Xmx)", self.java_xmx_edit),
-            ("Environment setup (env.sh)", self.env_edit),
-        ):
-            form.addRow(label, widget)
-            if isinstance(widget, QLineEdit):
-                widget.textChanged.connect(self.refresh_validation)
-        self._update_node_count()
-        return box
+        self.dry_run_button.setEnabled(False)
+        self.dry_run_button.clicked.connect(self.dry_run)
+        action_row.addWidget(self.dry_run_button)
+        self.export_button = QPushButton("Export run directory")
+        self.export_button.setStyleSheet(PRIMARY_STYLE)
+        self.export_button.clicked.connect(self.export_run_dir)
+        action_row.addWidget(self.export_button)
+        export_layout.addLayout(action_row)
+        command_row = QHBoxLayout()
+        command_row.addWidget(QLabel("Then run:"))
+        self.command_edit = QLineEdit()
+        self.command_edit.setReadOnly(True)
+        self.command_edit.setStyleSheet(
+            "QLineEdit { font-family: Menlo, Consolas, monospace; background: #fbfbfb; }"
+        )
+        command_row.addWidget(self.command_edit, 1)
+        copy = QPushButton("Copy")
+        copy.setStyleSheet(SMALL_BUTTON_STYLE)
+        copy.clicked.connect(self._copy_command)
+        command_row.addWidget(copy)
+        export_layout.addLayout(command_row)
+        self.run_note = QLabel()
+        self.run_note.setWordWrap(True)
+        self.run_note.setStyleSheet("color: #555;")
+        export_layout.addWidget(self.run_note)
+        return export_box
+
+    def runs_on_slurm(self) -> bool:
+        return self.run_slurm_radio.isChecked()
+
+    def set_runs_on_slurm(self, on_slurm: bool) -> None:
+        (self.run_slurm_radio if on_slurm else self.run_local_radio).setChecked(True)
+        self._apply_run_mode()
+
+    def _apply_run_mode(self, *_args) -> None:
+        """Show the Slurm fields only when the run goes to a cluster."""
+        if not hasattr(self, "run_note"):
+            return
+        on_slurm = self.runs_on_slurm()
+        self.cluster_box.setVisible(on_slurm)
+        for widget in self._slurm_only_rows:
+            self.resources_form.setRowVisible(widget, on_slurm)
+        self.cpu_label.setText("CPUs per node" if on_slurm else "CPUs to use")
+        self.run_note.setText(SLURM_RUN_NOTE if on_slurm else LOCAL_RUN_NOTE)
+        self.refresh_validation()
 
     def _update_node_count(self, *_args) -> None:
         per_node = self.cpu_spin.value()
@@ -1387,6 +1616,49 @@ class ArcadeSetupWindow(QMainWindow):
         self.node_count_label.setText(
             f"= up to {nodes} node{'s' if nodes != 1 else ''} x {per_node} CPUs per generation"
         )
+
+    def _update_section_summaries(self) -> None:
+        heap = self.java_xmx_edit.text().strip() or "JVM default"
+        if self.runs_on_slurm():
+            self.resources_section.set_summary(
+                f"{self.cpu_spin.value()} CPUs per node · {self.total_cpus_spin.value()} at "
+                f"once · {self.mem_edit.text().strip() or '?'} per CPU · heap {heap} · "
+                f"{self.task_time_edit.text().strip() or '?'} per node job"
+            )
+        else:
+            self.resources_section.set_summary(f"{self.cpu_spin.value()} CPUs · heap {heap}")
+        hp = self.hyperparameters()
+        size = f"{hp.n_particles} particles x {hp.n_generations} generations"
+        paper = Hyperparameters(n_cpu=hp.n_cpu, rf_type=hp.rf_type, criterion=hp.criterion)
+        self.hyper_section.set_summary(
+            f"paper defaults: {size}" if hp == paper else f"{size}, {hp.n_trees} trees"
+        )
+        copy = "JAR copied" if self.copy_jar_check.isChecked() else "JAR not copied"
+        self.layout_section.set_summary(
+            f"{self.input_dir_edit.text().strip()}/ and {self.output_dir_edit.text().strip()}/ "
+            f"· {copy}"
+        )
+
+    def _mark_sections(self, problems: Sequence[str]) -> None:
+        """Unfold and mark red each folded section that holds an invalid field."""
+        text = " ".join(problems).lower()
+        for section, words in (
+            (
+                self.resources_section,
+                (
+                    "java heap",
+                    "memory per cpu",
+                    "mem per cpu",
+                    "job time",
+                    "task time",
+                    "total cpus",
+                ),
+            ),
+            (self.hyper_section, ("number of particles", "number of generations", "subsample")),
+            (self.layout_section, ("subfolder", "cannot be copied")),
+            (self.custom_section, ("custom metrics file",)),
+        ):
+            section.set_problem(any(word in text for word in words))
 
     def _follow_cluster_fields(self, *_args) -> None:
         """Keep the prefilled env.sh path in step with Account and Cluster folder until
@@ -1397,6 +1669,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.env_edit.setPlainText(self._auto_env)
 
     def cluster_settings(self) -> ClusterSettings:
+        """The Slurm fields (kept, but not checked, when the run is on this computer)."""
         return ClusterSettings(
             account=self.account_edit.text().strip(),
             user=self.cluster_user_edit.text().strip(),
@@ -1406,9 +1679,11 @@ class ArcadeSetupWindow(QMainWindow):
             job_time=self.job_time_edit.text().strip(),
             task_time=self.task_time_edit.text().strip(),
             mem_per_cpu=self.mem_edit.text().strip(),
+            use_slurm=self.runs_on_slurm(),
         )
 
     def set_cluster_settings(self, cluster: ClusterSettings) -> None:
+        """Fill the Slurm fields and the Run on choice."""
         self._auto_env = ""  # a loaded run keeps its own env.sh lines
         self.account_edit.setText(cluster.account)
         self.cluster_user_edit.setText(cluster.user)
@@ -1418,11 +1693,31 @@ class ArcadeSetupWindow(QMainWindow):
         self.job_time_edit.setText(cluster.job_time)
         self.task_time_edit.setText(cluster.task_time)
         self.mem_edit.setText(cluster.mem_per_cpu)
+        self.set_runs_on_slurm(cluster.use_slurm)
 
     def choose_run_dir(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "Run directory", self._dialog_dir())
-        if path:
-            self.run_dir_edit.setText(path)
+        folder = self._ask_directory("Folder to put the run directory in")
+        if folder:
+            run_dir = self.suggest_run_dir(Path(folder))
+            self.run_dir_edit.setText(str(run_dir))
+            if run_dir != Path(folder):
+                self.statusBar().showMessage(
+                    f"Run directory: a new folder {run_dir.name} in {folder} (edit the name "
+                    "if you like).",
+                    8000,
+                )
+
+    def suggest_run_dir(self, folder: Path) -> Path:
+        """``folder`` itself if it is empty or holds a run, else a new run folder in it."""
+        folder = Path(folder)
+        if (folder / SPEC_FILENAME).is_file() or (folder.is_dir() and not any(folder.iterdir())):
+            return folder
+        stem = self.template_path.stem if self.template_path is not None else "run"
+        base = f"{stem}_{date.today():%Y%m%d}"
+        candidate, n = folder / base, 2
+        while candidate.exists():
+            candidate, n = folder / f"{base}_{n}", n + 1
+        return candidate
 
     def _run_dir(self) -> Optional[Path]:
         text = self.run_dir_edit.text().strip()
@@ -1444,10 +1739,10 @@ class ArcadeSetupWindow(QMainWindow):
             n_generations=self.generations_spin.value(),
             n_trees=self.trees_spin.value(),
             min_samples_leaf=self.leaf_spin.value(),
-            subsample_ratio=round(self.subsample_spin.value(), 4),
+            subsample_ratio=self.hidden_hyper.subsample_ratio,
             random_state=self.random_state_spin.value(),
             n_cpu=self.cpu_spin.value(),
-            rf_type=self.rf_combo.currentText(),  # type: ignore[arg-type]
+            rf_type=self.hidden_hyper.rf_type,
             criterion=self.hidden_hyper.criterion,
         )
 
@@ -1457,10 +1752,8 @@ class ArcadeSetupWindow(QMainWindow):
         self.generations_spin.setValue(hp.n_generations)
         self.trees_spin.setValue(hp.n_trees)
         self.leaf_spin.setValue(hp.min_samples_leaf)
-        self.subsample_spin.setValue(hp.subsample_ratio)
         self.random_state_spin.setValue(hp.random_state)
         self.cpu_spin.setValue(hp.n_cpu)
-        self.rf_combo.setCurrentText(hp.rf_type)
 
     # ------------------------------------------------------------ spec + export
     def collect_spec(self) -> tuple[Optional[RunSpec], list[str], list[str]]:
@@ -1494,6 +1787,10 @@ class ArcadeSetupWindow(QMainWindow):
             (problems if custom else warnings).append(msg)
         if self._run_dir() is None:
             problems.append("Choose a run directory.")
+        if self.runs_on_slurm() and not self.account_edit.text().strip():
+            problems.append(
+                "Enter your Slurm account (on Hyak: hyakalloc), or choose Run on: This computer."
+            )
         in_dir = self.input_dir_edit.text().strip()
         out_dir = self.output_dir_edit.text().strip()
         if not in_dir or not out_dir:
@@ -1521,13 +1818,16 @@ class ArcadeSetupWindow(QMainWindow):
         )
         problems += order_problems
         warnings += order_warnings + constraints.simulation_warnings(spec.simulation)
-        warnings += env_setup_warnings(spec.cluster.env_setup)
+        if self.runs_on_slurm():
+            warnings += env_setup_warnings(spec.cluster.env_setup)
         return spec, problems, warnings
 
     def refresh_validation(self, *_args) -> None:
         if not hasattr(self, "validation_list"):
             return
         spec, problems, warnings = self.collect_spec()
+        self._update_section_summaries()
+        self._mark_sections(problems)
         self.validation_list.clear()
         for text in problems:
             item = QListWidgetItem(f"✗  {text}")
@@ -1546,6 +1846,18 @@ class ArcadeSetupWindow(QMainWindow):
             )
             item.setForeground(QColor("#2d6a2d"))
             self.validation_list.addItem(item)
+        self._fit_validation_list()
+
+    def _fit_validation_list(self) -> None:
+        """As tall as its lines, up to the maximum (then it scrolls)."""
+        lst = self.validation_list
+        rows = sum(max(lst.sizeHintForRow(r), 0) for r in range(lst.count()))
+        lst.setFixedHeight(min(90, rows + 2 * lst.frameWidth() + 4))
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        super().resizeEvent(event)
+        if hasattr(self, "validation_list"):
+            self._fit_validation_list()  # wrapped lines change with the width
 
     def export_run_dir(self) -> Optional[Path]:
         spec, problems, _ = self.collect_spec()
@@ -1581,7 +1893,7 @@ class ArcadeSetupWindow(QMainWindow):
         self.last_export = spec_path
         self.dry_run_button.setEnabled(True)
         self._update_command()
-        self.export_status.setText(f"Exported to {spec_path.parent}. Run it with:")
+        self.export_status.setText(f"Exported to {spec_path.parent}.")
         self.export_status.setStyleSheet("color: #2d6a2d; font-weight: bold;")
         self.statusBar().showMessage(f"Exported {spec_path}")
         return spec_path
@@ -1605,9 +1917,7 @@ class ArcadeSetupWindow(QMainWindow):
         return ok
 
     def choose_run_spec(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Open run_spec.json", self._dialog_dir(), SPEC_FILTER
-        )
+        path = self._ask_file("Open run_spec.json", SPEC_FILTER)
         if path:
             self.load_run_spec(Path(path))
 
@@ -1645,7 +1955,7 @@ class ArcadeSetupWindow(QMainWindow):
         if spec.base_dir is not None:
             self.run_dir_edit.setText(str(spec.base_dir))
             self.export_status.setText(
-                f"Opened the run in {spec.base_dir}; export again to save changes. Run it with:"
+                f"Opened the run in {spec.base_dir}; export again to save changes."
             )
         self.last_export = Path(path).expanduser().resolve()
         self.dry_run_button.setEnabled(True)
